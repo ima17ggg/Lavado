@@ -1,5 +1,5 @@
 [package]
-name = "Lavado-camiones-server"
+name = "lavado-camiones-server"
 version = "0.1.0"
 edition = "2021"
 

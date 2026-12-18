@@ -8,11 +8,11 @@ pub struct ManagerRecord {
     pub display_name: String,
 }
 
-#[derive(Debug,  Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct WashPhotoDto {
     pub id: String,
     pub wash_id: String,
-    pub stage: String,
+    pub stage: String, // "BEFORE" | "AFTER"
     pub url: String,
     pub created_at: String,
 }
@@ -22,7 +22,7 @@ pub struct WashDto {
     pub id: String,
     pub truck_number: String,
     pub interior_wash: bool,
-    pub status: String,
+    pub status: String, // "IN_PROGRESS" | "COMPLETED"
     pub created_at: String,
     pub updated_at: String,
     pub completed_at: Option<String>,
@@ -31,19 +31,28 @@ pub struct WashDto {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct loginRequest {
+pub struct UpsertWashRequest {
+    pub truck_number: String,
+    pub interior_wash: bool,
+    pub status: Option<String>,
+    pub created_at: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
     pub username: String,
     pub password: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct WsQuery {
-    pub token: String,
+    pub token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct WsEvent {
-    pub event: String,
+    pub event: String, // "connected" | "wash_upserted" | "photo_uploaded" | "resync_required"
     pub timestamp: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wash: Option<WashDto>,

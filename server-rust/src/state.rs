@@ -28,7 +28,7 @@ impl AppState {
             wash: Some(wash),
         };
 
-        if let Ok(json) = serde_json::to_string(&payload) {
+        if let Ok(json_text) = serde_json::to_string(&payload) {
             let _ = self.ws_tx.send(json_text);
         }
     }
