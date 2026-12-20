@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use serde_json::{json, Value};
 
 use crate::{
     auth::{create_jwt, verify_password, AuthManager},
     error::AppError,
-    models::{LoginRequest, WashDto},
+    models::{ListWashesQuery, LoginRequest, WashDto},
     state::AppState,
 };
 
@@ -49,8 +52,9 @@ pub async fn manager_me(AuthManager(claims): AuthManager) -> Json<Value> {
 
 pub async fn list_washes(
     _auth: AuthManager,
+    Query(query): Query<ListWashesQuery>,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<WashDto>>, AppError> {
-    let washes = state.db.list_washes().await?;
+    let washes = state.db.list_washes(query.date.as_deref()).await?;
     Ok(Json(washes))
 }

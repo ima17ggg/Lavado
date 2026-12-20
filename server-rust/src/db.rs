@@ -291,7 +291,8 @@ impl SqlRepository {
         Ok(dto)
     }
 
-    pub async fn list_washes(&self) -> Result<Vec<WashDto>, AppError> {
+    pub async fn list_washes(&self, date_filter: Option<&str>) -> Result<Vec<WashDto>, AppError> {
+        let date_param = date_filter.unwrap_or("").trim();
         let mut client = self.acquire().await?;
 
         client
@@ -302,13 +303,14 @@ impl SqlRepository {
 
         let wash_rows = client
             .query(
-                "SELECT TOP 100 id, truck_number, interior_wash, status,
+                "SELECT TOP 200 id, truck_number, interior_wash, status,
                         CONVERT(NVARCHAR(40), created_at, 127) AS created_at,
                         CONVERT(NVARCHAR(40), updated_at, 127) AS updated_at,
                         CONVERT(NVARCHAR(40), completed_at, 127) AS completed_at
                  FROM dbo.truck_washes
+                 WHERE (@P1 = N'' OR CAST(created_at AS DATE) = TRY_CAST(@P1 AS DATE))
                  ORDER BY updated_at DESC",
-                &[],
+                &[&date_param],
             )
             .await?
             .into_first_result()
@@ -320,10 +322,13 @@ impl SqlRepository {
                         CONVERT(NVARCHAR(40), p.created_at, 127) AS created_at
                  FROM dbo.wash_photos p
                  INNER JOIN (
-                     SELECT TOP 100 id FROM dbo.truck_washes ORDER BY updated_at DESC
+                     SELECT TOP 200 id
+                     FROM dbo.truck_washes
+                     WHERE (@P1 = N'' OR CAST(created_at AS DATE) = TRY_CAST(@P1 AS DATE))
+                     ORDER BY updated_at DESC
                  ) w ON w.id = p.wash_id
                  ORDER BY p.created_at ASC",
-                &[],
+                &[&date_param],
             )
             .await?
             .into_first_result()

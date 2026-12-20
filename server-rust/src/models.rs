@@ -46,6 +46,12 @@ pub struct LoginRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ListWashesQuery {
+    /// Filtro opcional en formato YYYY-MM-DD para "Fecha de consulta"
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct WsQuery {
     pub token: Option<String>,
 }
