@@ -36,6 +36,24 @@ struct DashboardView: View {
                         }
                         .padding(.top, 2)
 
+                        if let error = vm.errorMessage {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                Text(error)
+                                    .font(.system(size: 13, weight: .medium))
+                                Spacer(minLength: 0)
+                                Button ("Reintentar") {
+                                    Task { await vm.fetchWashes()}
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(AppTheme.pendingText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(AppTheme.pendingBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
                         // 5. Lista de unidades en tiempo real
                         if vm.washes.isEmpty {
                             emptyStateCard

@@ -245,8 +245,8 @@ private struct EvidencePhotoImage: View {
 }
 
 private struct ZoomablePhotoItem: Identifiable {
-    let id = UUID()
     let url: URL
+    var id: URL { url }
 }
 
 private struct FullScreenPhotoSheet: View {

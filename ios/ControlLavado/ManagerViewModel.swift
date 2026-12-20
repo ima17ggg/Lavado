@@ -3,17 +3,35 @@ import SwiftUI
 
 @MainActor
 final class ManagerViewModel: ObservableObject {
+    private static let tokenKey = "jwt_token"
+
     @AppStorage("server_base_url") var baseUrl: String = "http://192.168.1.100:3000"
-    @AppStorage("jwt_token") var token: String = ""
     @AppStorage("manager_display_name") var managerName: String = "Encargado"
+
+    /// El JWT vive en el Keychain, no en UserDefaults.
+    @Published private(set) var token: String
 
     @Published var selectedDate: Date = Date()
     @Published var washes: [TruckWash] = []
     @Published var isSocketConnected: Bool = false
     @Published var isLoading: Bool = false
+
+    /// Errores del login (se muestran en LoginView).
     @Published var errorMessage: String?
+    /// Errores de la lista (se muestran en DashboardView).
+    @Published var listErrorMessage: String?
 
     private var webSocketTask: URLSessionWebSocketTask?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectDelay: UInt64 = 3 // segundos; sube hasta 30 si el servidor no responde
+
+    init() {
+        // Migración: borrar el token viejo que estaba en UserDefaults (se cierra la sesión una vez).
+        UserDefaults.standard.removeObject(forKey: Self.tokenKey)
+        token = KeychainStore.read(Self.tokenKey) ?? ""
+    }
+
+    var isLoggedIn: Bool { !token.isEmpty }
 
     var cleanBaseUrl: String {
         baseUrl
@@ -30,6 +48,17 @@ final class ManagerViewModel: ObservableObject {
         Calendar.current.isDateInToday(selectedDate)
     }
 
+    private func setToken(_ value: String) {
+        token = value
+        if value.isEmpty {
+            KeychainStore.delete(Self.tokenKey)
+        } else {
+            KeychainStore.save(value, for: Self.tokenKey)
+        }
+    }
+
+    // MARK: - Sesión
+
     func login(username: String, password: String) async {
         errorMessage = nil
         isLoading = true
@@ -40,7 +69,7 @@ final class ManagerViewModel: ObservableObject {
             return
         }
 
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -54,98 +83,188 @@ final class ManagerViewModel: ObservableObject {
                 errorMessage = "Respuesta inválida del servidor"
                 return
             }
-            guard http.statusCode == 200 else {
+
+            switch http.statusCode {
+            case 200:
+                let decoded = try JSONDecoder().decode(LoginResponse.self, from: data)
+                managerName = decoded.manager.display_name
+                listErrorMessage = nil
+                // Al cambiar el token la app muestra el Dashboard, que llama a start().
+                setToken(decoded.token)
+            case 401:
                 errorMessage = "Usuario o contraseña incorrectos"
-                return
+            default:
+                errorMessage = "El servidor respondió con un error (\(http.statusCode)). Intenta de nuevo."
             }
-
-            let decoded = try JSONDecoder().decode(LoginResponse.self, from: data)
-            token = decoded.token
-            managerName = decoded.manager.display_name
-
-            await fetchWashes()
-            connectWebSocket()
+        } catch is DecodingError {
+            errorMessage = "Respuesta inesperada del servidor"
         } catch {
             errorMessage = "No se pudo conectar al servidor: \(error.localizedDescription)"
         }
     }
 
-    func logout() {
-        webSocketTask?.cancel(with: .goingAway, reason: nil)
-        webSocketTask = nil
-        isSocketConnected = false
-        token = ""
+    func logout(sessionExpired: Bool = false) {
+        disconnectWebSocket()
+        setToken("")
         washes = []
+        listErrorMessage = nil
+        errorMessage = sessionExpired ? "Tu sesión expiró. Inicia sesión de nuevo." : nil
     }
 
+    // MARK: - Ciclo de vida (único punto de entrada para la conexión en vivo)
+
+    /// Lo llama el Dashboard al aparecer.
+    func start() async {
+        guard isLoggedIn else { return }
+        await fetchWashes()
+        connectWebSocket()
+    }
+
+    func appDidBecomeActive() async {
+        guard isLoggedIn else { return }
+        await fetchWashes()   // recupera lo que pasó mientras la app no estaba activa
+        connectWebSocket()
+    }
+
+    func appDidEnterBackground() {
+        disconnectWebSocket()
+    }
+
+    // MARK: - Lista
+
     func fetchWashes() async {
-        guard !token.isEmpty else { return }
+        guard isLoggedIn else { return }
         let dateQuery = AppDateFormatter.apiQueryDate(from: selectedDate)
-        guard var comps = URLComponents(string: "\(cleanBaseUrl)/api/washes") else { return }
+
+        guard var comps = URLComponents(string: "\(cleanBaseUrl)/api/washes") else {
+            listErrorMessage = "La URL del servidor no es válida"
+            return
+        }
         comps.queryItems = [URLQueryItem(name: "date", value: dateQuery)]
         guard let url = comps.url else { return }
 
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-                logout()
+
+            // Si cambió la fecha mientras cargaba, esta respuesta ya no aplica
+            guard dateQuery == AppDateFormatter.apiQueryDate(from: selectedDate) else { return }
+
+            guard let http = response as? HTTPURLResponse else {
+                listErrorMessage = "Respuesta inválida del servidor"
                 return
             }
-            washes = try JSONDecoder().decode([TruckWash].self, from: data)
+
+            switch http.statusCode {
+            case 200:
+                washes = try JSONDecoder().decode([TruckWash].self, from: data)
+                listErrorMessage = nil
+            case 401:
+                logout(sessionExpired: true)
+            default:
+                listErrorMessage = "El servidor respondió con un error (\(http.statusCode))."
+            }
+        } catch let error as URLError where error.code == .cancelled {
+            return // p. ej. se canceló el "jalar para refrescar"; no es un error real
+        } catch is DecodingError {
+            listErrorMessage = "Los datos del servidor no tienen el formato esperado."
         } catch {
-            errorMessage = "Error actualizando unidades: \(error.localizedDescription)"
+            listErrorMessage = "No se pudo actualizar la lista: \(error.localizedDescription)"
         }
     }
 
-    func connectWebSocket() {
-        guard !token.isEmpty else { return }
-        webSocketTask?.cancel()
+    // MARK: - WebSocket
 
-        let wsUrlString = cleanBaseUrl
+    private func webSocketURL() -> URL? {
+        let raw = cleanBaseUrl
             .replacingOccurrences(of: "https://", with: "wss://")
             .replacingOccurrences(of: "http://", with: "ws://") + "/ws"
+        return URL(string: raw)
+    }
 
-        guard let wsUrl = URL(string: wsUrlString) else { return }
+    /// Es seguro llamarla varias veces: si ya hay un socket activo, no hace nada.
+    func connectWebSocket() {
+        guard isLoggedIn else { return }
+        if let current = webSocketTask, current.state == .running { return }
 
-        // Enviar JWT en el header Authorization para no exponerlo en la URL
+        reconnectTask?.cancel()
+        reconnectTask = nil
+
+        guard let wsUrl = webSocketURL() else { return }
+
+        // JWT en el header para no exponerlo en la URL
         var req = URLRequest(url: wsUrl)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         let task = URLSession.shared.webSocketTask(with: req)
-        self.webSocketTask = task
+        webSocketTask = task
         task.resume()
-        listenSocket()
+        listen(on: task)
     }
 
-    private func listenSocket() {
-        webSocketTask?.receive { [weak self] result in
+    private func disconnectWebSocket() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+
+        // Primero se suelta la referencia y luego se cancela, para que el callback
+        // de error de este socket se reconozca como obsoleto y se ignore.
+        let task = webSocketTask
+        webSocketTask = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        isSocketConnected = false
+    }
+
+    private func listen(on task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
             Task { @MainActor in
-                guard let self = self else { return }
+                // Si este socket ya no es el vigente, ignorar todo: así no hay bucle de reconexión.
+                guard let self, self.webSocketTask === task else { return }
+
                 switch result {
                 case .success(let message):
                     self.isSocketConnected = true
-                    if case .string(let text) = message,
-                       let data = text.data(using: .utf8),
-                       let envelope = try? JSONDecoder().decode(WsEnvelope.self, from: data) {
-                        if envelope.event == "resync_required" {
-                            await self.fetchWashes()
-                        } else if let updatedWash = envelope.wash {
-                            self.applyRealtimeWash(updatedWash)
-                        }
-                    }
-                    self.listenSocket()
+                    self.reconnectDelay = 3
+                    self.handle(message)
+                    self.listen(on: task)
 
                 case .failure:
                     self.isSocketConnected = false
-                    if !self.token.isEmpty {
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
-                        self.connectWebSocket()
-                    }
+                    self.webSocketTask = nil
+                    self.scheduleReconnect()
                 }
             }
+        }
+    }
+
+    private func scheduleReconnect() {
+        guard isLoggedIn else { return }
+
+        reconnectTask?.cancel()
+        let delay = reconnectDelay
+        reconnectDelay = min(reconnectDelay * 2, 30)
+
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+
+            // Recargar primero: recupera eventos perdidos y detecta un token vencido (401 → logout).
+            await self.fetchWashes()
+            guard !Task.isCancelled, self.isLoggedIn else { return }
+            self.connectWebSocket()
+        }
+    }
+
+    private func handle(_ message: URLSessionWebSocketTask.Message) {
+        guard case .string(let text) = message,
+              let data = text.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(WsEnvelope.self, from: data) else { return }
+
+        if envelope.event == "resync_required" {
+            Task { await fetchWashes() }
+        } else if let wash = envelope.wash {
+            applyRealtimeWash(wash)
         }
     }
 
