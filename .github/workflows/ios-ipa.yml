@@ -1,52 +1,57 @@
 name: Build iOS IPA
 
 on:
-    push:
-        branches: [main]
-        paths:
-            - 'ios/**'
-            - '.github/workflows/ios-ipa.yml'
-    workflow_dispatch:
-        
-jobs:
-            build-ipa:
-                runs-on: macos-latest
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-ipa.yml"
+  workflow_dispatch:
 
-                steps:
-                    - name: Descargar codigo del repositorio
-                      uses: actions/checkout@v4
-                    
-                    - name: Generar proyecto Xcode
-                      working-directory: ios
-                      run: |
-                        if ! command -v xcodegen &> /dev/null; then
-                            brew install xcodegen
-                        fi
-                        xcodegen generate
-                    
-                    - name: Compilar app para iOS
-                      working-directory: ios
-                      run: |
-                            xcodebuild clean build \
-                                -project ControlLavado.xcodeproj \
-                                -scheme ControlLavado \
-                                -configuration Release \
-                                -sdk iphoneos \
-                                -derivedDataPath build \
-                                CODE_SIGN_IDENTITY="" \
-                                CODE_SIGNING_REQUIRED=NO \
-                                CODE_SIGNING_ALLOWED=NO
-                            
-                    - name: Empaquetar archivo IPA
-                      working-directory: ios
-                      run: |
-                            mkdir -p Payload
-                            cp -R build/Build/Products/Release-iphoneos/ControlLavado.app Payload/
-                            zip -qry ControlLavado.ipa Payload
-                    
-                    - name: Subir archivo IPA como artefacto
-                      uses: actions/upload-artifact@v4
-                      with:
-                        name: ControlLavado.ipa
-                        path: ios/ControlLavado.ipa
-                        retention-days: 30
+jobs:
+  build-ipa:
+    runs-on: macos-15
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Generar proyecto Xcode con XcodeGen
+        working-directory: ios
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Compilar app para iPhone (arm64 Release)
+        working-directory: ios
+        run: |
+          xcodebuild clean build \
+            -project ControlLavado.xcodeproj \
+            -scheme ControlLavado \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Empaquetar archivo IPA
+        working-directory: ios
+        run: |
+          rm -rf Payload ControlLavado.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/ControlLavado.app Payload/
+          zip -qry ControlLavado.ipa Payload
+
+      - name: Subir archivo IPA como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ControlLavado-IPA
+          path: ios/ControlLavado.ipa
+          retention-days: 30

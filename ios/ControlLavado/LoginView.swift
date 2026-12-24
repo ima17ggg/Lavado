@@ -444,7 +444,11 @@ private struct TruckWashHeroIllustration: View {
             }
 
             // Burbujas flotantes huecas en el aire
-            for (hx, hy, hr) in [(w * 0.04, boxTop + 50, 6.0), (w * 0.92, boxTop + 8, 9.0)] {
+            let hollowBubbles: [(CGFloat, CGFloat, CGFloat)] = [
+                (w * 0.04, boxTop + 50, 6),
+                (w * 0.92, boxTop + 8, 9),
+            ]
+            for (hx, hy, hr) in hollowBubbles {
                 let rect = CGRect(x: hx - hr, y: hy - hr, width: hr * 2, height: hr * 2)
                 ctx.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)), lineWidth: 2)
             }
