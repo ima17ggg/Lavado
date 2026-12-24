@@ -94,9 +94,9 @@ enum AppDateFormatter {
         let totalSeconds = TimeZone.current.secondsFromGMT(for: date)
         let sign = totalSeconds >= 0 ? "+" : "-"
         let absSeconds = abs(totalSeconds)
-        let hours = absSeconds / 3600
-        let minutes = (absSeconds % 3600) / 60
-        return String(format: "%@%02d:%02d", sign, hours, minutes)
+        let hours = Int32(absSeconds / 3600)
+        let minutes = Int32((absSeconds % 3600) / 60)
+        return "\(sign)\(String(format: "%02d:%02d", hours, minutes))"
     }
 
     static func slashDate(from date: Date) -> String {
