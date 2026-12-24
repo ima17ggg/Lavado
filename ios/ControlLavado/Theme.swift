@@ -89,6 +89,16 @@ enum AppDateFormatter {
         apiDateFormatter.string(from: date)
     }
 
+    /// Devuelve el offset horario local del iPhone en formato ISO (±HH:MM), p. ej. "-06:00"
+    static func currentTzOffsetString(for date: Date = Date()) -> String {
+        let totalSeconds = TimeZone.current.secondsFromGMT(for: date)
+        let sign = totalSeconds >= 0 ? "+" : "-"
+        let absSeconds = abs(totalSeconds)
+        let hours = absSeconds / 3600
+        let minutes = (absSeconds % 3600) / 60
+        return String(format: "%@%02d:%02d", sign, hours, minutes)
+    }
+
     static func slashDate(from date: Date) -> String {
         slashFormatter.string(from: date)
     }

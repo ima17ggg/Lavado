@@ -49,6 +49,8 @@ pub struct LoginRequest {
 pub struct ListWashesQuery {
     /// Filtro opcional en formato YYYY-MM-DD para "Fecha de consulta"
     pub date: Option<String>,
+    /// Offset horario opcional en formato ±HH:MM (ej. "-06:00"); por defecto usa la zona local del servidor
+    pub tz: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

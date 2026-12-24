@@ -36,14 +36,14 @@ struct DashboardView: View {
                         }
                         .padding(.top, 2)
 
-                        if let error = vm.errorMessage {
+                        if let error = vm.listErrorMessage {
                             HStack(spacing: 8) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                 Text(error)
                                     .font(.system(size: 13, weight: .medium))
                                 Spacer(minLength: 0)
-                                Button ("Reintentar") {
-                                    Task { await vm.fetchWashes()}
+                                Button("Reintentar") {
+                                    Task { await vm.fetchWashes() }
                                 }
                                 .font(.system(size: 13, weight: .semibold))
                             }

@@ -1,5 +1,7 @@
 use std::{env, fmt, path::PathBuf};
 
+use chrono::{FixedOffset, Local, Offset};
+
 #[derive(Clone)]
 pub struct AppConfig {
     pub server_addr: String,
@@ -15,6 +17,7 @@ pub struct AppConfig {
     pub default_manager_user: Option<String>,
     pub default_manager_pass: Option<String>,
     pub worker_api_key: Option<String>,
+    pub app_tz_offset: FixedOffset,
 }
 
 impl fmt::Debug for AppConfig {
@@ -36,8 +39,41 @@ impl fmt::Debug for AppConfig {
                 "worker_api_key",
                 &self.worker_api_key.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("app_tz_offset", &self.app_tz_offset)
             .finish()
     }
+}
+
+/// Parsea offsets horarios ISO como "-06:00", "+02:00", "-0600" o "Z".
+pub fn parse_tz_offset(raw: &str) -> Option<FixedOffset> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("Z") {
+        return FixedOffset::east_opt(0);
+    }
+
+    let (sign, rest) = if let Some(r) = trimmed.strip_prefix('-') {
+        (-1i32, r)
+    } else if let Some(r) = trimmed.strip_prefix('+') {
+        (1i32, r)
+    } else {
+        return None;
+    };
+
+    let (h_str, m_str) = if let Some((h, m)) = rest.split_once(':') {
+        (h, m)
+    } else if rest.len() == 4 {
+        (&rest[..2], &rest[2..])
+    } else {
+        return None;
+    };
+
+    let hours: i32 = h_str.parse().ok()?;
+    let mins: i32 = m_str.parse().ok()?;
+    if hours > 14 || mins >= 60 || (hours == 14 && mins > 0) {
+        return None;
+    }
+
+    FixedOffset::east_opt(sign * (hours * 3600 + mins * 60))
 }
 
 fn required_env(key: &str) -> String {
@@ -89,6 +125,10 @@ impl AppConfig {
             worker_api_key: env::var("WORKER_API_KEY")
                 .ok()
                 .filter(|s| !s.trim().is_empty()),
+            app_tz_offset: env::var("APP_TZ_OFFSET")
+                .ok()
+                .and_then(|s| parse_tz_offset(&s))
+                .unwrap_or_else(|| Local::now().offset().fix()),
         }
     }
 }

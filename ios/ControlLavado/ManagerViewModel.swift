@@ -24,6 +24,7 @@ final class ManagerViewModel: ObservableObject {
     private var webSocketTask: URLSessionWebSocketTask?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectDelay: UInt64 = 3 // segundos; sube hasta 30 si el servidor no responde
+    private var didEnterBackground: Bool = false
 
     init() {
         // Migración: borrar el token viejo que estaba en UserDefaults (se cierra la sesión una vez).
@@ -104,6 +105,7 @@ final class ManagerViewModel: ObservableObject {
     }
 
     func logout(sessionExpired: Bool = false) {
+        didEnterBackground = false
         disconnectWebSocket()
         setToken("")
         washes = []
@@ -113,20 +115,26 @@ final class ManagerViewModel: ObservableObject {
 
     // MARK: - Ciclo de vida (único punto de entrada para la conexión en vivo)
 
-    /// Lo llama el Dashboard al aparecer.
+    /// Lo llama el Dashboard al aparecer por primera vez tras abrir la app o iniciar sesión.
     func start() async {
         guard isLoggedIn else { return }
+        didEnterBackground = false
         await fetchWashes()
         connectWebSocket()
     }
 
+    /// Solo recarga cuando la app realmente vuelve después de haber estado en segundo plano,
+    /// evitando la doble petición inicial junto con `.task { await vm.start() }`.
     func appDidBecomeActive() async {
-        guard isLoggedIn else { return }
-        await fetchWashes()   // recupera lo que pasó mientras la app no estaba activa
+        guard isLoggedIn, didEnterBackground else { return }
+        didEnterBackground = false
+        await fetchWashes()
         connectWebSocket()
     }
 
     func appDidEnterBackground() {
+        guard isLoggedIn else { return }
+        didEnterBackground = true
         disconnectWebSocket()
     }
 
@@ -135,12 +143,16 @@ final class ManagerViewModel: ObservableObject {
     func fetchWashes() async {
         guard isLoggedIn else { return }
         let dateQuery = AppDateFormatter.apiQueryDate(from: selectedDate)
+        let tzOffset = AppDateFormatter.currentTzOffsetString(for: selectedDate)
 
         guard var comps = URLComponents(string: "\(cleanBaseUrl)/api/washes") else {
             listErrorMessage = "La URL del servidor no es válida"
             return
         }
-        comps.queryItems = [URLQueryItem(name: "date", value: dateQuery)]
+        comps.queryItems = [
+            URLQueryItem(name: "date", value: dateQuery),
+            URLQueryItem(name: "tz", value: tzOffset)
+        ]
         guard let url = comps.url else { return }
 
         var req = URLRequest(url: url, timeoutInterval: 15)
