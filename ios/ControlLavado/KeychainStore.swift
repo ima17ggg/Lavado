@@ -15,10 +15,10 @@ enum KeychainStore {
     static func read(_ key: String) -> String? {
         var query = baseQuery(for: key)
         query[kSecReturnData as String] = true
-        query[kSeccMatchLimit as String] = kSecMatchLimitOne
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data 
         else {
             return nil
@@ -34,7 +34,7 @@ enum KeychainStore {
         if status == errSecItemNotFound {
             var add = base
             add[kSecValueData as String] = data
-            add[kSecAttrAccesible as String] = ksecAttrAccessibleAfterFirstUnlock
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
             SecItemAdd(add as CFDictionary, nil)
         }
     }

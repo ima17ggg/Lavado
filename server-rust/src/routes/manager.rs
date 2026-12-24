@@ -55,6 +55,9 @@ pub async fn list_washes(
     Query(query): Query<ListWashesQuery>,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<WashDto>>, AppError> {
-    let washes = state.db.list_washes(query.date.as_deref()).await?;
+    let washes = state
+        .db
+        .list_washes(query.date.as_deref(), query.tz.as_deref())
+        .await?;
     Ok(Json(washes))
 }

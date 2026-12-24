@@ -43,6 +43,20 @@ BEGIN
 END
 GO
 
+-- Índice para consultas por rango de fecha local (created_at >= @inicio AND created_at < @fin)
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'IX_truck_washes_created_at'
+      AND object_id = OBJECT_ID(N'dbo.truck_washes')
+)
+BEGIN
+    CREATE INDEX IX_truck_washes_created_at
+        ON dbo.truck_washes (created_at DESC)
+        INCLUDE (updated_at, status, truck_number, interior_wash, completed_at);
+END
+GO
+
 -- 3. Fotos de evidencia (BEFORE = Antes, AFTER = Después)
 IF OBJECT_ID(N'dbo.wash_photos', N'U') IS NULL
 BEGIN

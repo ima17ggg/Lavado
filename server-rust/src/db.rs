@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use chrono::{Duration, FixedOffset, NaiveDate};
 use tiberius::{AuthMethod, Client, Config as SqlConfig};
 use tokio::{
     net::TcpStream,
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::hash_password,
-    config::AppConfig,
+    config::{parse_tz_offset, AppConfig},
     error::AppError,
     models::{ManagerRecord, UpsertWashRequest, WashDto, WashPhotoDto},
 };
@@ -22,6 +23,42 @@ use crate::{
 type SqlClient = Client<Compat<TcpStream>>;
 
 const MAX_SQL_CONNECTIONS: usize = 16;
+
+/// Construye los límites ISO-8601 [00:00:00, +24h) de un día calendario en la zona horaria indicada.
+fn build_day_bounds(
+    date_str: &str,
+    tz_override: Option<&str>,
+    default_offset: FixedOffset,
+) -> Result<(String, String), AppError> {
+    let date = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::BadRequest("El parámetro 'date' debe tener formato YYYY-MM-DD".into())
+    })?;
+
+    let offset = match tz_override.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => parse_tz_offset(raw).ok_or_else(|| {
+            AppError::BadRequest("El parámetro 'tz' debe tener formato ±HH:MM (ej. -06:00)".into())
+        })?,
+        None => default_offset,
+    };
+
+    let start_naive = date
+        .and_hms_opt(0, 0, 0)
+        .ok_or_else(|| AppError::BadRequest("Fecha inválida".into()))?;
+    let next_naive = (date + Duration::days(1))
+        .and_hms_opt(0, 0, 0)
+        .ok_or_else(|| AppError::BadRequest("Fecha fuera de rango".into()))?;
+
+    let start_dt = start_naive
+        .and_local_timezone(offset)
+        .single()
+        .ok_or_else(|| AppError::BadRequest("Zona horaria inválida".into()))?;
+    let end_dt = next_naive
+        .and_local_timezone(offset)
+        .single()
+        .ok_or_else(|| AppError::BadRequest("Zona horaria inválida".into()))?;
+
+    Ok((start_dt.to_rfc3339(), end_dt.to_rfc3339()))
+}
 
 struct PooledClient {
     client: Option<SqlClient>,
@@ -291,8 +328,21 @@ impl SqlRepository {
         Ok(dto)
     }
 
-    pub async fn list_washes(&self, date_filter: Option<&str>) -> Result<Vec<WashDto>, AppError> {
-        let date_param = date_filter.unwrap_or("").trim();
+    pub async fn list_washes(
+        &self,
+        date_filter: Option<&str>,
+        tz_filter: Option<&str>,
+    ) -> Result<Vec<WashDto>, AppError> {
+        // Calcular el rango [inicio_día_local, inicio_día_siguiente_local) antes de abrir transacción
+        let day_bounds = match date_filter.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(date_str) => Some(build_day_bounds(
+                date_str,
+                tz_filter,
+                self.config.app_tz_offset,
+            )?),
+            None => None,
+        };
+
         let mut client = self.acquire().await?;
 
         client
@@ -301,38 +351,80 @@ impl SqlRepository {
             .into_results()
             .await?;
 
-        let wash_rows = client
-            .query(
-                "SELECT TOP 200 id, truck_number, interior_wash, status,
-                        CONVERT(NVARCHAR(40), created_at, 127) AS created_at,
-                        CONVERT(NVARCHAR(40), updated_at, 127) AS updated_at,
-                        CONVERT(NVARCHAR(40), completed_at, 127) AS completed_at
-                 FROM dbo.truck_washes
-                 WHERE (@P1 = N'' OR CAST(created_at AS DATE) = TRY_CAST(@P1 AS DATE))
-                 ORDER BY updated_at DESC",
-                &[&date_param],
-            )
-            .await?
-            .into_first_result()
-            .await?;
+        let (wash_rows, photo_rows) = if let Some((start_iso, end_iso)) = day_bounds.as_ref() {
+            let s = start_iso.as_str();
+            let e = end_iso.as_str();
 
-        let photo_rows = client
-            .query(
-                "SELECT p.id, p.wash_id, p.stage, p.file_url,
-                        CONVERT(NVARCHAR(40), p.created_at, 127) AS created_at
-                 FROM dbo.wash_photos p
-                 INNER JOIN (
-                     SELECT TOP 200 id
+            let washes = client
+                .query(
+                    "SELECT TOP 200 id, truck_number, interior_wash, status,
+                            CONVERT(NVARCHAR(40), created_at, 127) AS created_at,
+                            CONVERT(NVARCHAR(40), updated_at, 127) AS updated_at,
+                            CONVERT(NVARCHAR(40), completed_at, 127) AS completed_at
                      FROM dbo.truck_washes
-                     WHERE (@P1 = N'' OR CAST(created_at AS DATE) = TRY_CAST(@P1 AS DATE))
-                     ORDER BY updated_at DESC
-                 ) w ON w.id = p.wash_id
-                 ORDER BY p.created_at ASC",
-                &[&date_param],
-            )
-            .await?
-            .into_first_result()
-            .await?;
+                     WHERE created_at >= CAST(@P1 AS DATETIMEOFFSET(3))
+                       AND created_at <  CAST(@P2 AS DATETIMEOFFSET(3))
+                     ORDER BY updated_at DESC",
+                    &[&s, &e],
+                )
+                .await?
+                .into_first_result()
+                .await?;
+
+            let photos = client
+                .query(
+                    "SELECT p.id, p.wash_id, p.stage, p.file_url,
+                            CONVERT(NVARCHAR(40), p.created_at, 127) AS created_at
+                     FROM dbo.wash_photos p
+                     INNER JOIN (
+                         SELECT TOP 200 id
+                         FROM dbo.truck_washes
+                         WHERE created_at >= CAST(@P1 AS DATETIMEOFFSET(3))
+                           AND created_at <  CAST(@P2 AS DATETIMEOFFSET(3))
+                         ORDER BY updated_at DESC
+                     ) w ON w.id = p.wash_id
+                     ORDER BY p.created_at ASC",
+                    &[&s, &e],
+                )
+                .await?
+                .into_first_result()
+                .await?;
+
+            (washes, photos)
+        } else {
+            let washes = client
+                .query(
+                    "SELECT TOP 200 id, truck_number, interior_wash, status,
+                            CONVERT(NVARCHAR(40), created_at, 127) AS created_at,
+                            CONVERT(NVARCHAR(40), updated_at, 127) AS updated_at,
+                            CONVERT(NVARCHAR(40), completed_at, 127) AS completed_at
+                     FROM dbo.truck_washes
+                     ORDER BY updated_at DESC",
+                    &[],
+                )
+                .await?
+                .into_first_result()
+                .await?;
+
+            let photos = client
+                .query(
+                    "SELECT p.id, p.wash_id, p.stage, p.file_url,
+                            CONVERT(NVARCHAR(40), p.created_at, 127) AS created_at
+                     FROM dbo.wash_photos p
+                     INNER JOIN (
+                         SELECT TOP 200 id
+                         FROM dbo.truck_washes
+                         ORDER BY updated_at DESC
+                     ) w ON w.id = p.wash_id
+                     ORDER BY p.created_at ASC",
+                    &[],
+                )
+                .await?
+                .into_first_result()
+                .await?;
+
+            (washes, photos)
+        };
 
         client
             .simple_query("COMMIT TRAN; SET TRANSACTION ISOLATION LEVEL READ COMMITTED;")
@@ -441,5 +533,27 @@ impl SqlRepository {
             before_photos,
             after_photos,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+
+    #[test]
+    fn day_bounds_cover_evening_washes_in_mexico_tz() {
+        let default_mx = FixedOffset::west_opt(6 * 3600).unwrap();
+        let (start, end) = build_day_bounds("2026-12-18", Some("-06:00"), default_mx).unwrap();
+
+        assert_eq!(start, "2026-12-18T00:00:00-06:00");
+        assert_eq!(end, "2026-12-19T00:00:00-06:00");
+
+        // Camión lavado el 18 de dic a las 7:00 p. m. en México (-06:00) = 2026-12-19T01:00:00Z en Android
+        let wash_utc = DateTime::parse_from_rfc3339("2026-12-19T01:00:00Z").unwrap();
+        let start_dt = DateTime::parse_from_rfc3339(&start).unwrap();
+        let end_dt = DateTime::parse_from_rfc3339(&end).unwrap();
+
+        assert!(wash_utc >= start_dt && wash_utc < end_dt);
     }
 }

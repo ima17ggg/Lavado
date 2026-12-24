@@ -1,0 +1,38 @@
+name: ControlLavado
+options:
+  bundlePrefix: com.Lavado
+  deploymentTarget:
+    iOS: "17.0"
+  
+  target:
+    ControlLavado:
+      type: application
+      platform: iOS
+      sources:
+        - path: ControlLavado
+          excludes:
+            - Info.plist
+      info:
+        path: ControlLavado/Info.plist
+        properties:
+          CFBundleDisplayName: ControlLavado
+          CFBundleShortVersionString: 1.0
+          CFBundleVersion: 1
+          UILaunchScreen: {}
+          UISupportedInterfaceOrientations:
+            - UInterfaceOrientationPortrait
+          NSAppTransportSecurity:
+            NSAllowsLocalNetworking: true
+            NSAllowsArbitraryLoads: true
+          settings:
+            base:
+            PRODUCT_BUNDLE_IDENTIFIER: com.lavado.encargado
+            SWIFT_VERSION: "5.9"
+            TARGETED_DEVICE_FAMILY: "1"
+            GENERATE_INFOPLIST_FILE: NO
+
+schemes:
+  ControlLavado:
+    build:
+      targets:
+        ControlLavado: all
