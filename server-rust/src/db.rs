@@ -164,6 +164,13 @@ impl SqlRepository {
             self.config.default_manager_user.as_deref(),
             self.config.default_manager_pass.as_deref(),
         ) else {
+            if self.config.default_manager_user.is_some()
+                || self.config.default_manager_pass.is_some()
+            {
+                tracing::warn!(
+                    "Solo una de DEFAULT_MANAGER_USER / DEFAULT_MANAGER_PASS está definida en .env; se omite creación de encargado inicial"
+                );
+            }
             return Ok(());
         };
 

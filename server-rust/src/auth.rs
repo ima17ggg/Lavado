@@ -88,3 +88,22 @@ impl FromRequestParts<Arc<AppState>> for AuthManager {
         Ok(AuthManager(claims))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jwt_roundtrip_works_without_panic() {
+        let manager = ManagerRecord {
+            id: "11111111-1111-1111-1111-111111111111".into(),
+            username: "encargado".into(),
+            password_hash: "dummy".into(),
+            display_name: "Encargado General".into(),
+        };
+        let secret = "secreto_de_prueba_con_mas_de_32_caracteres_ok";
+        let token = create_jwt(&manager, secret, 24).expect("debe firmar JWT");
+        let claims = verify_jwt(&token, secret).expect("debe verificar JWT");
+        assert_eq!(claims.username, "encargado");
+    }
+}
