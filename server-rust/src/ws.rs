@@ -52,7 +52,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
         timestamp: Utc::now().to_rfc3339(),
         wash: None,
     }) {
-        let _ = sender.send(Message::Text(welcome)).await;
+        let _ = sender.send(Message::Text(welcome.into())).await;
     }
 
     loop {
@@ -60,7 +60,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             res = rx.recv() => {
                 match res {
                     Ok(msg) => {
-                        if sender.send(Message::Text(msg)).await.is_err() {
+                        if sender.send(Message::Text(msg.into())).await.is_err() {
                             break;
                         }
                     }
@@ -71,7 +71,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                             timestamp: Utc::now().to_rfc3339(),
                             wash: None,
                         }) {
-                            if sender.send(Message::Text(resync)).await.is_err() {
+                            if sender.send(Message::Text(resync.into())).await.is_err() {
                                 break;
                             }
                         }
@@ -80,7 +80,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                 }
             }
             _ = ping_interval.tick() => {
-                if sender.send(Message::Ping(vec![])).await.is_err() {
+                if sender.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break;
                 }
             }

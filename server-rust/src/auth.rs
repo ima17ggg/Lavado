@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::{
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
+    Argon2,
+};
 use axum::{
-    async_trait,
     extract::FromRequestParts,
     http::{header, request::Parts},
 };
 use chrono::Utc;
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
-use password_hash::SaltString;
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 
 use crate::{error::AppError, models::ManagerRecord, state::AppState};
@@ -23,9 +23,8 @@ pub struct Claims {
 }
 
 pub fn hash_password(plain: &str) -> Result<String, AppError> {
-    let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
-        .hash_password(plain.as_bytes(), &salt)
+        .hash_password(plain.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| AppError::Internal(format!("Error cifrando contraseña: {e}")))
 }
@@ -48,28 +47,25 @@ pub fn create_jwt(user: &ManagerRecord, secret: &str, hours: i64) -> Result<Stri
         exp,
     };
 
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(|e| AppError::Internal(format!("Error generando JWT: {e}")))
+    let key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| AppError::Internal(format!("Clave JWT inválida: {e}")))?;
+
+    encode(&Header::default(), &claims, &key)
+        .map_err(|e| AppError::Internal(format!("Error generando JWT: {e}")))
 }
 
 pub fn verify_jwt(token: &str, secret: &str) -> Result<Claims, AppError> {
-    decode::<Claims>(
-        token.trim(),
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &Validation::default(),
-    )
-    .map(|data| data.claims)
-    .map_err(|_| AppError::Unauthorized("Token inválido o expirado".into()))
+    let key = DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| AppError::Internal(format!("Clave JWT inválida: {e}")))?;
+
+    decode::<Claims>(token.trim(), &key, &Validation::default())
+        .map(|data| data.claims)
+        .map_err(|_| AppError::Unauthorized("Token inválido o expirado".into()))
 }
 
 /// Extractor para proteger automáticamente las rutas del Encargado
 pub struct AuthManager(pub Claims);
 
-#[async_trait]
 impl FromRequestParts<Arc<AppState>> for AuthManager {
     type Rejection = AppError;
 
@@ -94,11 +90,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jwt_roundtrip_works_without_panic() {
+    fn jwt_and_argon2_roundtrip_work() {
+        let hash = hash_password("lavado123!").expect("debe cifrar con Argon2");
+        verify_password("lavado123!", &hash).expect("debe verificar hash Argon2");
+
         let manager = ManagerRecord {
             id: "11111111-1111-1111-1111-111111111111".into(),
             username: "encargado".into(),
-            password_hash: "dummy".into(),
+            password_hash: hash,
             display_name: "Encargado General".into(),
         };
         let secret = "secreto_de_prueba_con_mas_de_32_caracteres_ok";
