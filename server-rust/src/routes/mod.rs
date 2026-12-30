@@ -33,9 +33,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/health", get(health))
         // Rutas Trabajadores (Android - Sin Login, opcionalmente con X-Worker-Api-Key)
-        .route("/api/worker/washes/:id", put(worker::upsert_worker_wash))
+        .route("/api/worker/washes/{id}", put(worker::upsert_worker_wash))
         .route(
-            "/api/worker/washes/:id/photos",
+            "/api/worker/washes/{id}/photos",
             post(worker::upload_worker_photo),
         )
         // Rutas Encargado (iOS - Login JWT + Tiempo Real)
