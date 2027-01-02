@@ -2,17 +2,28 @@ package com.lavado.trabajador.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.lavado.trabajador.BuildConfig
 import org.json.JSONObject
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
+/**
+ * Almacenamiento cifrado respaldado directamente por hardware en `AndroidKeyStore` (AES-256-GCM),
+ * sin depender de la librería obsoleta `androidx.security:security-crypto`.
+ */
 object ServerPrefs {
     private const val LEGACY_PLAIN_PREFS = "lavado_worker_prefs"
-    private const val SECURE_PREFS_NAME = "lavado_secure_prefs_v2"
+    private const val LEGACY_TINK_PREFS = "lavado_secure_prefs_v2"
+    private const val KEYSTORE_PREFS_NAME = "lavado_keystore_prefs_v3"
+    private const val KEYSTORE_ALIAS = "lavado_aes256_gcm_master_v3"
 
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_API_KEY = "worker_api_key"
@@ -25,31 +36,86 @@ object ServerPrefs {
     private const val KEY_PIN_LOCK_UNTIL = "supervisor_pin_lock_until"
 
     private const val FALLBACK_HTTPS_URL = "https://192.168.1.100:8443"
+    private const val GCM_TAG_BITS = 128
 
     @Volatile
     private var cachedPrefs: SharedPreferences? = null
 
-    private fun securePrefs(context: Context): SharedPreferences {
+    private fun rawPrefs(context: Context): SharedPreferences {
         cachedPrefs?.let { return it }
         return synchronized(this) {
             cachedPrefs ?: run {
                 val appCtx = context.applicationContext
-                // Eliminar cualquier archivo antiguo en texto plano de versiones previas
-                runCatching { appCtx.deleteSharedPreferences(LEGACY_PLAIN_PREFS) }
-
-                val masterKey = MasterKey.Builder(appCtx)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-
-                EncryptedSharedPreferences.create(
-                    appCtx,
-                    SECURE_PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                ).also { cachedPrefs = it }
+                try {
+                    appCtx.deleteSharedPreferences(LEGACY_PLAIN_PREFS)
+                    appCtx.deleteSharedPreferences(LEGACY_TINK_PREFS)
+                } catch (_: Exception) {
+                }
+                appCtx.getSharedPreferences(KEYSTORE_PREFS_NAME, Context.MODE_PRIVATE)
+                    .also { cachedPrefs = it }
             }
         }
+    }
+
+    private fun getOrCreateHardwareKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let {
+            return it
+        }
+
+        val keyGenerator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            KEYSTORE_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun encryptValue(plainText: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateHardwareKey())
+        val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(
+            cipher.doFinal(plainText.toByteArray(Charsets.UTF_8)),
+            Base64.NO_WRAP
+        )
+        return "$ivB64:$ctB64"
+    }
+
+    private fun decryptValue(packed: String?): String? {
+        if (packed.isNullOrEmpty()) return null
+        val parts = packed.split(':', limit = 2)
+        if (parts.size != 2) return null
+        return try {
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getOrCreateHardwareKey(),
+                GCMParameterSpec(GCM_TAG_BITS, iv)
+            )
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun putEncrypted(prefs: SharedPreferences, key: String, value: String) {
+        prefs.edit().putString(key, encryptValue(value)).apply()
+    }
+
+    private fun getDecrypted(prefs: SharedPreferences, key: String): String? {
+        return decryptValue(prefs.getString(key, null))
     }
 
     private val defaultHttpsUrl: String
@@ -59,7 +125,7 @@ object ServerPrefs {
         }
 
     fun getServerUrl(context: Context): String {
-        val stored = securePrefs(context).getString(KEY_SERVER_URL, null)?.trim()?.trimEnd('/')
+        val stored = getDecrypted(rawPrefs(context), KEY_SERVER_URL)?.trim()?.trimEnd('/')
         return if (!stored.isNullOrEmpty() && stored.startsWith("https://", ignoreCase = true)) {
             stored
         } else {
@@ -72,19 +138,16 @@ object ServerPrefs {
         if (!clean.startsWith("https://", ignoreCase = true)) {
             return false
         }
-        securePrefs(context)
-            .edit()
-            .putString(KEY_SERVER_URL, clean)
-            .apply()
+        putEncrypted(rawPrefs(context), KEY_SERVER_URL, clean)
         return true
     }
 
     fun getWorkerApiKey(context: Context): String {
-        return (securePrefs(context).getString(KEY_API_KEY, "") ?: "").trim()
+        return (getDecrypted(rawPrefs(context), KEY_API_KEY) ?: "").trim()
     }
 
     fun getDeviceName(context: Context): String? {
-        return securePrefs(context).getString(KEY_DEVICE_NAME, null)?.takeIf { it.isNotBlank() }
+        return getDecrypted(rawPrefs(context), KEY_DEVICE_NAME)?.takeIf { it.isNotBlank() }
     }
 
     fun isDeviceEnrolled(context: Context): Boolean {
@@ -92,7 +155,7 @@ object ServerPrefs {
         return key.startsWith("wdev_") && key.length >= 32
     }
 
-    /** C3: Procesa el código QR generado desde la app iOS del encargado y guarda la llave en Android Keystore. */
+    /** C3: Procesa el código QR generado desde la app iOS del encargado y cifra la llave con AndroidKeyStore. */
     fun applyQrPairingPayload(context: Context, rawQrJson: String): Result<String> {
         return runCatching {
             val obj = JSONObject(rawQrJson.trim())
@@ -105,13 +168,14 @@ object ServerPrefs {
                 "El código QR no contiene una llave de dispositivo válida"
             }
 
-            val editor = securePrefs(context).edit()
-                .putString(KEY_API_KEY, apiKey)
-                .putString(KEY_DEVICE_ID, deviceId)
-                .putString(KEY_DEVICE_NAME, deviceName)
+            val prefs = rawPrefs(context)
+            val editor = prefs.edit()
+                .putString(KEY_API_KEY, encryptValue(apiKey))
+                .putString(KEY_DEVICE_ID, encryptValue(deviceId))
+                .putString(KEY_DEVICE_NAME, encryptValue(deviceName))
 
             if (qrUrl.startsWith("https://", ignoreCase = true)) {
-                editor.putString(KEY_SERVER_URL, qrUrl)
+                editor.putString(KEY_SERVER_URL, encryptValue(qrUrl))
             } else if (qrUrl.isNotEmpty()) {
                 throw IllegalArgumentException("El código QR debe especificar una dirección https://")
             }
@@ -126,9 +190,9 @@ object ServerPrefs {
     // ========================================================================
 
     fun hasSupervisorPin(context: Context): Boolean {
-        val prefs = securePrefs(context)
-        return !prefs.getString(KEY_PIN_HASH, null).isNullOrEmpty()
-            && !prefs.getString(KEY_PIN_SALT, null).isNullOrEmpty()
+        val prefs = rawPrefs(context)
+        return !getDecrypted(prefs, KEY_PIN_HASH).isNullOrEmpty()
+            && !getDecrypted(prefs, KEY_PIN_SALT).isNullOrEmpty()
     }
 
     fun setSupervisorPin(context: Context, pin: String): Boolean {
@@ -138,10 +202,10 @@ object ServerPrefs {
         }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val hash = hashPin(clean, salt)
-        securePrefs(context)
+        rawPrefs(context)
             .edit()
-            .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            .putString(KEY_PIN_SALT, encryptValue(Base64.encodeToString(salt, Base64.NO_WRAP)))
+            .putString(KEY_PIN_HASH, encryptValue(Base64.encodeToString(hash, Base64.NO_WRAP)))
             .putInt(KEY_PIN_FAILS, 0)
             .putLong(KEY_PIN_LOCK_UNTIL, 0L)
             .apply()
@@ -149,7 +213,7 @@ object ServerPrefs {
     }
 
     fun getPinLockRemainingSeconds(context: Context): Long {
-        val until = securePrefs(context).getLong(KEY_PIN_LOCK_UNTIL, 0L)
+        val until = rawPrefs(context).getLong(KEY_PIN_LOCK_UNTIL, 0L)
         val diff = until - System.currentTimeMillis()
         return if (diff > 0L) (diff / 1000L) + 1L else 0L
     }
@@ -157,9 +221,9 @@ object ServerPrefs {
     fun verifySupervisorPin(context: Context, candidatePin: String): Boolean {
         if (getPinLockRemainingSeconds(context) > 0L) return false
 
-        val prefs = securePrefs(context)
-        val saltB64 = prefs.getString(KEY_PIN_SALT, null) ?: return false
-        val hashB64 = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val prefs = rawPrefs(context)
+        val saltB64 = getDecrypted(prefs, KEY_PIN_SALT) ?: return false
+        val hashB64 = getDecrypted(prefs, KEY_PIN_HASH) ?: return false
 
         val salt = Base64.decode(saltB64, Base64.NO_WRAP)
         val expected = Base64.decode(hashB64, Base64.NO_WRAP)

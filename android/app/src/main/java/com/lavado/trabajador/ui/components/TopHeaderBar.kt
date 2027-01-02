@@ -49,6 +49,7 @@ private enum class SupervisorDialogStep {
     QrScanner
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun TopHeaderBar(
     pendingUploadsCount: Int,

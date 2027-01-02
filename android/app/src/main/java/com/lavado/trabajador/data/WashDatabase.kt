@@ -24,7 +24,7 @@ abstract class WashDatabase : RoomDatabase() {
                     WashDatabase::class.java,
                     "lavado-offline-db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -83,7 +83,7 @@ fun QrScannerDialog(
                     }
                 }
 
-            runCatching {
+            try {
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
@@ -91,11 +91,15 @@ fun QrScannerDialog(
                     preview,
                     analysis
                 )
+            } catch (_: Exception) {
             }
         }, mainExecutor)
 
         onDispose {
-            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            try {
+                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            } catch (_: Exception) {
+            }
             analysisExecutor.shutdown()
         }
     }

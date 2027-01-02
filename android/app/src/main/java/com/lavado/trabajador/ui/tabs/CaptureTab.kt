@@ -75,7 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import com.lavado.trabajador.ui.LavaTheme
 import com.lavado.trabajador.util.PhotoStorage
 import kotlinx.coroutines.Dispatchers

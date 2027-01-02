@@ -79,10 +79,10 @@ flowchart LR
 | | **Argon2 `0.6`** + **JSONWebToken `12`** | Cifrado de contraseñas con Argon2id (formato PHC) y firma/validación de tokens JWT (`HS256` vía `rust_crypto`). |
 | | **Chrono `0.4`** + **Tracing** | Cálculo de rangos horarios locales sin desfase UTC nocturno y bitácoras HTTP sin filtración de credenciales. |
 | **Base de Datos (`database`)** | **Microsoft SQL Server (T-SQL)** | Almacenamiento relacional con `DATETIMEOFFSET(3)`, claves UUID idempotentes e índices cubrientes por fecha. |
-| **Android (`android`)** | **Kotlin `2.0.21`** + **Jetpack Compose (Material 3)** | Interfaz declarativa moderna de **LavaFlota** en 5 pantallas reactivas. |
-| | **CameraX `1.4`** + **ExifInterface `1.3`** | Visor de cámara integrado con guías de encuadre, flash, corrección de rotación EXIF y compresión JPEG (`≤ 1600 px`). |
-| | **Room `2.6` (KSP)** | Base de datos SQLite local con relaciones `1:N` (`WashWithPhotos`) y consultas reactivas con `Flow`. |
-| | **WorkManager `2.9`** + **OkHttp `4.12`** + **Coil `2.7`** | Sincronización automática diferida cuando regresa el internet y renderizado eficiente de miniaturas. |
+| **Android (`android`)** | **Kotlin `2.5`** + **Jetpack Compose (`BOM 2026.12`)** | Interfaz declarativa Material 3 de **LavaFlota** sobre AGP `9.5.3` y SDK `37.2`. |
+| | **CameraX `1.7`** + **ExifInterface `1.4`** + **ZXing `3.6`** | Visor de cámara, lector QR offline de vinculación, rotación EXIF y compresión JPEG (`≤ 1600 px`). |
+| | **Room `2.8.5` (KSP `2.3.16`)** + **AndroidKeyStore** | SQLite offline-first (`Flow`) y cifrado de llaves por hardware (`AES-256-GCM`). |
+| | **WorkManager `2.12`** + **OkHttp `5.5`** + **Coil `3.7`** | Sincronización automática diferida por HTTPS al volver la red y renderizado eficiente de miniaturas. |
 | **iOS (`ios`)** | **Swift `5.9`** + **SwiftUI (iOS 17+)** | Interfaz nativa para iPhone con ilustración vectorial en `Canvas`, filtro de calendario y visor fotográfico. |
 | | **URLSessionWebSocketTask** + **Keychain (`Security`)** | Conexión en tiempo real con reconexión exponencial (`3s → 30s`) y resguardo seguro del JWT en el llavero de iOS. |
 | **CI/CD (`.github`)** | **GitHub Actions (`macos-15`)** + **XcodeGen** | Generación automática del `.xcodeproj` en la nube y compilación del instalador `ControlLavado.ipa` (`arm64`). |
