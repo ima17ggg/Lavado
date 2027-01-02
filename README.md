@@ -233,8 +233,6 @@ cargo run --release
 1. Abre la carpeta `android/` en **Android Studio**.
 2. Ejecuta en un dispositivo físico por Wi-Fi/USB (usando `https://TU_IP_LOCAL:8443`) y vincula el equipo escaneando el QR desde la app iPhone.
 
-> **Nota sobre certificados HTTPS locales:** el APK incluye la CA raíz local de Caddy en `android/app/src/main/res/raw/lavado_ca.crt` (e ignora CAs instaladas por el usuario). Si alguna vez borras la carpeta de datos de Caddy (`%APPDATA%\Caddy`), se generará una nueva CA y deberás copiarla de nuevo a `res/raw/lavado_ca.crt` y recompilar el APK. Si usas un dominio público (Cloudflare, `ts.net` o Let's Encrypt), no hace falta actualizar este archivo.
-
 ### 4. App iOS (Control de Lavado)
 - **Con Mac**: ejecuta `xcodegen generate` dentro de `ios/` y abre `ControlLavado.xcodeproj` en Xcode.
 - **Desde Windows (sin Mac)**: haz `git push` a GitHub; el workflow `.github/workflows/ios-ipa.yml` compilará automáticamente en `macos-15` y publicará el instalador **`ControlLavado-IPA`** en la pestaña **Actions**, listo para instalar en tu iPhone con **Sideloadly** o **AltStore**.
