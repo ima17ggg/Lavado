@@ -92,7 +92,7 @@ dependencies {
 
     // Corrección de rotación de fotos de cámara (EXIF), HTTPS y carga de imágenes
     implementation("androidx.exifinterface:exifinterface:1.3.7")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     val cameraxVersion = "1.4.0"
