@@ -87,7 +87,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // C3: Android Keystore + EncryptedSharedPreferences (AES-256-GCM) y decodificación QR offline (ZXing)
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.security:security-crypto:1.1.0")
     implementation("com.google.zxing:core:3.5.3")
 
     // Corrección de rotación de fotos de cámara (EXIF), HTTPS y carga de imágenes
