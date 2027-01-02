@@ -43,6 +43,9 @@ interface WashDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPhotos(photos: List<LocalPhotoEntity>)
 
+    @Query("SELECT COUNT(*) FROM local_photos WHERE washId = :washId")
+    suspend fun countPhotosForWash(washId: String): Int
+
     @Query("SELECT * FROM local_washes WHERE id = :id LIMIT 1")
     suspend fun getWashById(id: String): LocalWashEntity?
 

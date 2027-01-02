@@ -198,12 +198,18 @@ Lavado/
 | Método | Ruta | Autenticación | Descripción |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Pública | Verificación de estado del servidor (`{"status":"ok"}`). |
-| `PUT` | `/api/worker/washes/{id}` | Sin login *(+ `X-Worker-Api-Key` opc.)* | Crea o actualiza un camión (`IN_PROGRESS` o `COMPLETED`) y notifica por WS. |
-| `POST` | `/api/worker/washes/{id}/photos` | Sin login *(+ `X-Worker-Api-Key` opc.)* | Sube evidencia `multipart/form-data` (`photo_id`, `stage`, `file`) y notifica por WS. |
-| `POST` | `/api/auth/login` | Pública | Autentica al encargado y devuelve el token JWT y perfil. |
-| `GET` | `/api/auth/me` | `Bearer <JWT>` | Devuelve los datos de la sesión activa del encargado. |
+| `PUT` | `/api/worker/washes/{id}` | `X-Worker-Api-Key` *(por dispositivo QR)* | Crea o actualiza camión (`±24h`, bloquea edición `409` si ya es `COMPLETED`) y audita `device_id`. |
+| `POST` | `/api/worker/washes/{id}/photos` | `X-Worker-Api-Key` *(por dispositivo QR)* | Sube foto (máx. `4` por camión, `create_new`, recomprime JPEG limpio sin EXIF/GPS) y audita. |
+| `POST` | `/api/auth/login` | Pública *(rate limit IP+usuario y lockout)* | Autentica con Argon2id (`spawn_blocking` ≤ 4 hilos) y emite JWT `HS256` con `token_version`. |
+| `GET` | `/api/auth/me` | `Bearer <JWT>` | Devuelve perfil activo y bandera `must_change_password`. |
+| `POST` | `/api/auth/change-password` | `Bearer <JWT>` | Exige clave fuerte (`≥ 12` caracteres), limpia primer inicio e incrementa `token_version`. |
+| `POST` | `/api/auth/logout-all` | `Bearer <JWT>` | Incrementa `token_version` para revocar todos los tokens y WebSockets activos. |
+| `GET` / `POST` | `/api/admin/devices` | `Bearer <JWT>` | Lista celulares del patio o genera una llave única de 256 bits con payload QR de alta. |
+| `POST` | `/api/admin/devices/{id}/revoke` | `Bearer <JWT>` | Revoca de inmediato el acceso de un celular extraviado o dado de baja. |
+| `GET` | `/api/admin/audit` | `Bearer <JWT>` | Consulta los últimos eventos de la bitácora inmutable `dbo.audit_log`. |
 | `GET` | `/api/washes?date=YYYY-MM-DD&tz=-06:00` | `Bearer <JWT>` | Lista las unidades del día respetando los límites exactos de la zona horaria local. |
-| `GET` | `/ws` | `Bearer <JWT>` *(o `?token=`)* | Canal WebSocket en vivo (`connected`, `wash_upserted`, `photo_uploaded`, `resync_required`). |
+| `GET` | `/uploads/{wash_id}/{filename}` | `Bearer <JWT>` | Sirve fotografías de evidencia validando UUID, anti-path-traversal y `nosniff`. |
+| `GET` | `/ws` | `Bearer <JWT>` *(máx. 3 por cuenta)* | Canal WebSocket seguro (`wss://`) que se cierra automáticamente al expirar o revocar el JWT. |
 
 ---
 
@@ -225,7 +231,9 @@ cargo run --release
 
 ### 3. App Android (LavaFlota)
 1. Abre la carpeta `android/` en **Android Studio**.
-2. Ejecuta en un dispositivo físico por Wi-Fi/USB (usando `http://TU_IP_LOCAL:3000`) o en el **Emulador de Android** (configurando `http://10.0.2.2:3000` al tocar el botón **Hoy**).
+2. Ejecuta en un dispositivo físico por Wi-Fi/USB (usando `https://TU_IP_LOCAL:8443`) y vincula el equipo escaneando el QR desde la app iPhone.
+
+> **Nota sobre certificados HTTPS locales:** el APK incluye la CA raíz local de Caddy en `android/app/src/main/res/raw/lavado_ca.crt` (e ignora CAs instaladas por el usuario). Si alguna vez borras la carpeta de datos de Caddy (`%APPDATA%\Caddy`), se generará una nueva CA y deberás copiarla de nuevo a `res/raw/lavado_ca.crt` y recompilar el APK. Si usas un dominio público (Cloudflare, `ts.net` o Let's Encrypt), no hace falta actualizar este archivo.
 
 ### 4. App iOS (Control de Lavado)
 - **Con Mac**: ejecuta `xcodegen generate` dentro de `ios/` y abre `ControlLavado.xcodeproj` en Xcode.

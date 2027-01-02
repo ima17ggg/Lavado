@@ -1,9 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun escapeBuildConfigString(raw: String): String =
+    "\"" + raw.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.lavado.trabajador"
@@ -13,13 +25,25 @@ android {
         applicationId = "com.lavado.trabajador"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+
+        // C3: Ninguna API key se compila dentro del APK; cada celular se da de alta escaneando un QR único.
+        val defaultServerUrl = localProps.getProperty("SERVER_URL")
+            ?: System.getenv("SERVER_URL")
+            ?: "https://192.168.1.100:8443"
+
+        buildConfigField("String", "DEFAULT_SERVER_URL", escapeBuildConfigString(defaultServerUrl))
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
@@ -34,6 +58,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -61,7 +86,11 @@ dependencies {
     // WorkManager: Sincronización automática en segundo plano al detectar red
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
-    // Corrección de rotación de fotos de cámara (EXIF), HTTP y carga de imágenes
+    // C3: Android Keystore + EncryptedSharedPreferences (AES-256-GCM) y decodificación QR offline (ZXing)
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.google.zxing:core:3.5.3")
+
+    // Corrección de rotación de fotos de cámara (EXIF), HTTPS y carga de imágenes
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")

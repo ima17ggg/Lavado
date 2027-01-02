@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct WashDetailView: View {
     let washId: String
@@ -58,7 +59,7 @@ struct WashDetailView: View {
             get: { zoomPhotoUrl.map(ZoomablePhotoItem.init(url:)) },
             set: { zoomPhotoUrl = $0?.url }
         )) { item in
-            FullScreenPhotoSheet(url: item.url)
+            FullScreenPhotoSheet(url: item.url, vm: vm)
         }
     }
 
@@ -210,36 +211,119 @@ private struct EvidenceSectionCard: View {
 
 private struct EvidencePhotoImage: View {
     let photo: WashPhoto
-    let vm: ManagerViewModel
+    @ObservedObject var vm: ManagerViewModel
     let onTap: (URL) -> Void
 
     var body: some View {
         if let url = vm.fullPhotoUrl(photo.url) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .scaledToFill()
-                case .failure:
-                    ZStack {
-                        AppTheme.fieldBg
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                default:
-                    ZStack {
-                        AppTheme.fieldBg
-                        ProgressView()
-                    }
-                }
-            }
+            AuthenticatedRemoteImage(
+                url: url,
+                token: vm.token,
+                contentMode: .fill,
+                onUnauthorized: { vm.logout(sessionExpired: true) }
+            )
             .frame(maxWidth: .infinity)
             .frame(height: 230)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .onTapGesture { onTap(url) }
+        }
+    }
+}
+
+private enum AuthenticatedImageMemoryCache {
+    static let shared: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 60
+        return cache
+    }()
+}
+
+/// Descarga fotografías de `/uploads/...` enviando el encabezado `Authorization: Bearer <JWT>`
+/// y manteniéndolas únicamente en memoria RAM (`NSCache`, sin caché en disco).
+private struct AuthenticatedRemoteImage: View {
+    let url: URL
+    let token: String
+    let contentMode: ContentMode
+    var tintWhiteSpinner: Bool = false
+    var onUnauthorized: (() -> Void)? = nil
+
+    @State private var loadedImage: UIImage?
+    @State private var didFail: Bool = false
+
+    private var cacheKey: NSString {
+        "\(url.absoluteString)|\(token.suffix(16))" as NSString
+    }
+
+    var body: some View {
+        Group {
+            if let uiImage = loadedImage {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else if didFail {
+                ZStack {
+                    (tintWhiteSpinner ? Color.black : AppTheme.fieldBg)
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(tintWhiteSpinner ? Color.white.opacity(0.8) : AppTheme.textSecondary)
+                }
+            } else {
+                ZStack {
+                    (tintWhiteSpinner ? Color.black : AppTheme.fieldBg)
+                    if tintWhiteSpinner {
+                        ProgressView().tint(.white)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
+        }
+        .task(id: "\(url.absoluteString)|\(token)") {
+            await loadImage()
+        }
+    }
+
+    @MainActor
+    private func loadImage() async {
+        if let cached = AuthenticatedImageMemoryCache.shared.object(forKey: cacheKey) {
+            loadedImage = cached
+            didFail = false
+            return
+        }
+
+        guard !token.isEmpty else {
+            didFail = true
+            return
+        }
+
+        didFail = false
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard !Task.isCancelled, let http = response as? HTTPURLResponse else { return }
+
+            if http.statusCode == 401 {
+                didFail = true
+                onUnauthorized?()
+                return
+            }
+
+            guard http.statusCode == 200, let decoded = UIImage(data: data) else {
+                didFail = true
+                return
+            }
+
+            AuthenticatedImageMemoryCache.shared.setObject(decoded, forKey: cacheKey)
+            loadedImage = decoded
+        } catch let err as URLError where err.code == .cancelled {
+            return
+        } catch {
+            if !Task.isCancelled {
+                didFail = true
+            }
         }
     }
 }
@@ -251,17 +335,23 @@ private struct ZoomablePhotoItem: Identifiable {
 
 private struct FullScreenPhotoSheet: View {
     let url: URL
+    @ObservedObject var vm: ManagerViewModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                AsyncImage(url: url) { img in
-                    img.resizable().scaledToFit()
-                } placeholder: {
-                    ProgressView().tint(.white)
-                }
+                AuthenticatedRemoteImage(
+                    url: url,
+                    token: vm.token,
+                    contentMode: .fit,
+                    tintWhiteSpinner: true,
+                    onUnauthorized: {
+                        dismiss()
+                        vm.logout(sessionExpired: true)
+                    }
+                )
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

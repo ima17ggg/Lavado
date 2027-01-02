@@ -5,14 +5,16 @@ import SwiftUI
 final class ManagerViewModel: ObservableObject {
     private static let tokenKey = "jwt_token"
 
-    @AppStorage("server_base_url") var baseUrl: String = "http://192.168.1.100:3000"
+    @AppStorage("server_base_url") var baseUrl: String = "https://192.168.1.100:8443"
     @AppStorage("manager_display_name") var managerName: String = "Encargado"
+    @AppStorage("must_change_password") var mustChangePassword: Bool = false
 
-    /// El JWT vive en el Keychain, no en UserDefaults.
+    /// El JWT vive exclusivamente en iOS Keychain (ThisDeviceOnly, sin respaldos).
     @Published private(set) var token: String
 
     @Published var selectedDate: Date = Date()
     @Published var washes: [TruckWash] = []
+    @Published var devices: [WorkerDevice] = []
     @Published var isSocketConnected: Bool = false
     @Published var isLoading: Bool = false
 
@@ -23,13 +25,17 @@ final class ManagerViewModel: ObservableObject {
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var reconnectTask: Task<Void, Never>?
-    private var reconnectDelay: UInt64 = 3 // segundos; sube hasta 30 si el servidor no responde
+    private var reconnectDelay: UInt64 = 3
     private var didEnterBackground: Bool = false
 
     init() {
-        // Migración: borrar el token viejo que estaba en UserDefaults (se cierra la sesión una vez).
         UserDefaults.standard.removeObject(forKey: Self.tokenKey)
         token = KeychainStore.read(Self.tokenKey) ?? ""
+
+        // Migración automática del valor por defecto antiguo en HTTP hacia HTTPS (:8443)
+        if baseUrl.trimmingCharacters(in: .whitespacesAndNewlines) == "http://192.168.1.100:3000" {
+            baseUrl = "https://192.168.1.100:8443"
+        }
     }
 
     var isLoggedIn: Bool { !token.isEmpty }
@@ -38,6 +44,29 @@ final class ManagerViewModel: ObservableObject {
         baseUrl
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    }
+
+    /// B2: Rechaza URLs `http://` en compilaciones Release (y fuera de localhost en Debug).
+    func validatedBaseUrl() -> Result<String, String> {
+        let candidate = cleanBaseUrl
+        guard let comps = URLComponents(string: candidate),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(),
+              !host.isEmpty else {
+            return .failure("La URL del servidor no tiene un formato válido")
+        }
+
+        if scheme == "https" {
+            return .success(candidate)
+        }
+
+        #if DEBUG
+        if scheme == "http" && (host == "localhost" || host == "127.0.0.1") {
+            return .success(candidate)
+        }
+        #endif
+
+        return .failure("Por seguridad solo se permiten conexiones cifradas con https://")
     }
 
     // KPIs superiores
@@ -58,14 +87,32 @@ final class ManagerViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Sesión
+    private func decodeServerError(_ data: Data, fallback: String) -> String {
+        if let decoded = try? JSONDecoder().decode(ServerErrorResponse.self, from: data),
+           !decoded.error.isEmpty {
+            return decoded.error
+        }
+        return fallback
+    }
+
+    // MARK: - Sesión y Seguridad de Cuenta
 
     func login(username: String, password: String) async {
         errorMessage = nil
+
+        let secureBase: String
+        switch validatedBaseUrl() {
+        case .success(let urlStr):
+            secureBase = urlStr
+        case .failure(let msg):
+            errorMessage = msg
+            return
+        }
+
         isLoading = true
         defer { isLoading = false }
 
-        guard let url = URL(string: "\(cleanBaseUrl)/api/auth/login") else {
+        guard let url = URL(string: "\(secureBase)/api/auth/login") else {
             errorMessage = "La URL del servidor no es válida"
             return
         }
@@ -89,45 +136,222 @@ final class ManagerViewModel: ObservableObject {
             case 200:
                 let decoded = try JSONDecoder().decode(LoginResponse.self, from: data)
                 managerName = decoded.manager.display_name
+                mustChangePassword = decoded.manager.must_change_password ?? false
                 listErrorMessage = nil
-                // Al cambiar el token la app muestra el Dashboard, que llama a start().
                 setToken(decoded.token)
             case 401:
                 errorMessage = "Usuario o contraseña incorrectos"
+            case 429:
+                errorMessage = decodeServerError(
+                    data,
+                    fallback: "Demasiados intentos fallidos. Espera unos minutos antes de reintentar."
+                )
             default:
                 errorMessage = "El servidor respondió con un error (\(http.statusCode)). Intenta de nuevo."
             }
         } catch is DecodingError {
             errorMessage = "Respuesta inesperada del servidor"
         } catch {
-            errorMessage = "No se pudo conectar al servidor: \(error.localizedDescription)"
+            errorMessage = "No se pudo conectar por HTTPS al servidor: \(error.localizedDescription)"
         }
+    }
+
+    func refreshSessionSecurityState() async {
+        guard isLoggedIn, case .success(let secureBase) = validatedBaseUrl(),
+              let url = URL(string: "\(secureBase)/api/auth/me") else { return }
+
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else { return }
+            if http.statusCode == 401 {
+                logout(sessionExpired: true)
+                return
+            }
+            if http.statusCode == 200,
+               let profile = try? JSONDecoder().decode(ManagerProfile.self, from: data) {
+                managerName = profile.display_name
+                if let mustChange = profile.must_change_password {
+                    mustChangePassword = mustChange
+                    if mustChange {
+                        disconnectWebSocket()
+                    }
+                }
+            }
+        } catch {
+            // Silencioso; fetchWashes notificará si hay problema de red
+        }
+    }
+
+    /// M8 + A1: Cambia la contraseña, rota `token_version` en el servidor y guarda el nuevo JWT.
+    func changePassword(currentPassword: String, newPassword: String) async -> String? {
+        let secureBase: String
+        switch validatedBaseUrl() {
+        case .success(let s): secureBase = s
+        case .failure(let msg): return msg
+        }
+
+        guard let url = URL(string: "\(secureBase)/api/auth/change-password") else {
+            return "URL de servidor inválida"
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "current_password": currentPassword,
+            "new_password": newPassword
+        ])
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                return "Respuesta inválida del servidor"
+            }
+
+            switch http.statusCode {
+            case 200:
+                let decoded = try JSONDecoder().decode(ChangePasswordResponse.self, from: data)
+                disconnectWebSocket()
+                setToken(decoded.token)
+                mustChangePassword = false
+                connectWebSocket()
+                return nil
+            case 401:
+                return decodeServerError(data, fallback: "La contraseña actual es incorrecta")
+            case 400:
+                return decodeServerError(data, fallback: "La nueva contraseña no cumple la política de seguridad")
+            default:
+                return decodeServerError(data, fallback: "Error (\(http.statusCode)) al cambiar la contraseña")
+            }
+        } catch {
+            return "Error de conexión: \(error.localizedDescription)"
+        }
+    }
+
+    /// A1: Revoca todos los tokens y WebSockets activos en todos los dispositivos.
+    func logoutAllSessions() async {
+        if case .success(let secureBase) = validatedBaseUrl(),
+           let url = URL(string: "\(secureBase)/api/auth/logout-all") {
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            _ = try? await URLSession.shared.data(for: req)
+        }
+        logout()
     }
 
     func logout(sessionExpired: Bool = false) {
         didEnterBackground = false
         disconnectWebSocket()
         setToken("")
+        mustChangePassword = false
         washes = []
+        devices = []
         listErrorMessage = nil
-        errorMessage = sessionExpired ? "Tu sesión expiró. Inicia sesión de nuevo." : nil
+        errorMessage = sessionExpired ? "Tu sesión expiró o fue revocada. Inicia sesión de nuevo." : nil
     }
 
-    // MARK: - Ciclo de vida (único punto de entrada para la conexión en vivo)
+    // MARK: - Gestión de Dispositivos Android por QR (C3)
 
-    /// Lo llama el Dashboard al aparecer por primera vez tras abrir la app o iniciar sesión.
+    func fetchDevices() async {
+        guard isLoggedIn, case .success(let secureBase) = validatedBaseUrl(),
+              let url = URL(string: "\(secureBase)/api/admin/devices") else { return }
+
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else { return }
+            if http.statusCode == 401 {
+                logout(sessionExpired: true)
+            } else if http.statusCode == 200 {
+                devices = try JSONDecoder().decode([WorkerDevice].self, from: data)
+            }
+        } catch {
+            // Se conserva la última lista cargada
+        }
+    }
+
+    func createDevice(name: String) async -> Result<CreateDeviceResponse, Error> {
+        let secureBase: String
+        switch validatedBaseUrl() {
+        case .success(let s): secureBase = s
+        case .failure(let msg):
+            return .failure(NSError(domain: "ControlLavado", code: 400, userInfo: [NSLocalizedDescriptionKey: msg]))
+        }
+
+        guard let url = URL(string: "\(secureBase)/api/admin/devices") else {
+            return .failure(NSError(domain: "ControlLavado", code: 400, userInfo: [NSLocalizedDescriptionKey: "URL inválida"]))
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "device_name": name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "server_url": secureBase
+        ])
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                throw URLError(.badServerResponse)
+            }
+            if http.statusCode == 200 {
+                let created = try JSONDecoder().decode(CreateDeviceResponse.self, from: data)
+                await fetchDevices()
+                return .success(created)
+            } else {
+                let msg = decodeServerError(data, fallback: "No se pudo registrar el dispositivo (\(http.statusCode))")
+                return .failure(NSError(domain: "ControlLavado", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg]))
+            }
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func revokeDevice(id: String) async -> Bool {
+        guard case .success(let secureBase) = validatedBaseUrl(),
+              let url = URL(string: "\(secureBase)/api/admin/devices/\(id)/revoke") else {
+            return false
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+                await fetchDevices()
+                return true
+            }
+        } catch {}
+        return false
+    }
+
+    // MARK: - Ciclo de vida
+
     func start() async {
         guard isLoggedIn else { return }
         didEnterBackground = false
+        await refreshSessionSecurityState()
+        guard isLoggedIn, !mustChangePassword else { return }
         await fetchWashes()
         connectWebSocket()
     }
 
-    /// Solo recarga cuando la app realmente vuelve después de haber estado en segundo plano,
-    /// evitando la doble petición inicial junto con `.task { await vm.start() }`.
     func appDidBecomeActive() async {
         guard isLoggedIn, didEnterBackground else { return }
         didEnterBackground = false
+        await refreshSessionSecurityState()
+        guard isLoggedIn, !mustChangePassword else { return }
         await fetchWashes()
         connectWebSocket()
     }
@@ -142,10 +366,20 @@ final class ManagerViewModel: ObservableObject {
 
     func fetchWashes() async {
         guard isLoggedIn else { return }
+
+        let secureBase: String
+        switch validatedBaseUrl() {
+        case .success(let s):
+            secureBase = s
+        case .failure(let msg):
+            listErrorMessage = msg
+            return
+        }
+
         let dateQuery = AppDateFormatter.apiQueryDate(from: selectedDate)
         let tzOffset = AppDateFormatter.currentTzOffsetString(for: selectedDate)
 
-        guard var comps = URLComponents(string: "\(cleanBaseUrl)/api/washes") else {
+        guard var comps = URLComponents(string: "\(secureBase)/api/washes") else {
             listErrorMessage = "La URL del servidor no es válida"
             return
         }
@@ -160,8 +394,6 @@ final class ManagerViewModel: ObservableObject {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-
-            // Si cambió la fecha mientras cargaba, esta respuesta ya no aplica
             guard dateQuery == AppDateFormatter.apiQueryDate(from: selectedDate) else { return }
 
             guard let http = response as? HTTPURLResponse else {
@@ -179,7 +411,7 @@ final class ManagerViewModel: ObservableObject {
                 listErrorMessage = "El servidor respondió con un error (\(http.statusCode))."
             }
         } catch let error as URLError where error.code == .cancelled {
-            return // p. ej. se canceló el "jalar para refrescar"; no es un error real
+            return
         } catch is DecodingError {
             listErrorMessage = "Los datos del servidor no tienen el formato esperado."
         } catch {
@@ -187,18 +419,18 @@ final class ManagerViewModel: ObservableObject {
         }
     }
 
-    // MARK: - WebSocket
+    // MARK: - WebSocket Seguro (wss://)
 
     private func webSocketURL() -> URL? {
-        let raw = cleanBaseUrl
+        guard case .success(let secureBase) = validatedBaseUrl() else { return nil }
+        let raw = secureBase
             .replacingOccurrences(of: "https://", with: "wss://")
             .replacingOccurrences(of: "http://", with: "ws://") + "/ws"
         return URL(string: raw)
     }
 
-    /// Es seguro llamarla varias veces: si ya hay un socket activo, no hace nada.
     func connectWebSocket() {
-        guard isLoggedIn else { return }
+        guard isLoggedIn, !mustChangePassword else { return }
         if let current = webSocketTask, current.state == .running { return }
 
         reconnectTask?.cancel()
@@ -206,7 +438,6 @@ final class ManagerViewModel: ObservableObject {
 
         guard let wsUrl = webSocketURL() else { return }
 
-        // JWT en el header para no exponerlo en la URL
         var req = URLRequest(url: wsUrl)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
@@ -220,8 +451,6 @@ final class ManagerViewModel: ObservableObject {
         reconnectTask?.cancel()
         reconnectTask = nil
 
-        // Primero se suelta la referencia y luego se cancela, para que el callback
-        // de error de este socket se reconozca como obsoleto y se ignore.
         let task = webSocketTask
         webSocketTask = nil
         task?.cancel(with: .goingAway, reason: nil)
@@ -231,7 +460,6 @@ final class ManagerViewModel: ObservableObject {
     private func listen(on task: URLSessionWebSocketTask) {
         task.receive { [weak self] result in
             Task { @MainActor in
-                // Si este socket ya no es el vigente, ignorar todo: así no hay bucle de reconexión.
                 guard let self, self.webSocketTask === task else { return }
 
                 switch result {
@@ -251,7 +479,7 @@ final class ManagerViewModel: ObservableObject {
     }
 
     private func scheduleReconnect() {
-        guard isLoggedIn else { return }
+        guard isLoggedIn, !mustChangePassword else { return }
 
         reconnectTask?.cancel()
         let delay = reconnectDelay
@@ -261,9 +489,8 @@ final class ManagerViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
             guard !Task.isCancelled, let self else { return }
 
-            // Recargar primero: recupera eventos perdidos y detecta un token vencido (401 → logout).
             await self.fetchWashes()
-            guard !Task.isCancelled, self.isLoggedIn else { return }
+            guard !Task.isCancelled, self.isLoggedIn, !self.mustChangePassword else { return }
             self.connectWebSocket()
         }
     }
@@ -281,14 +508,12 @@ final class ManagerViewModel: ObservableObject {
     }
 
     private func applyRealtimeWash(_ wash: TruckWash) {
-        // Si el camión ya está en la lista actual, actualizarlo en vivo
         if let idx = washes.firstIndex(where: { $0.id == wash.id }) {
             washes.remove(at: idx)
             washes.insert(wash, at: 0)
             return
         }
 
-        // Si es nuevo, insertarlo si corresponde a la fecha consultada actualmente
         if let createdDate = AppDateFormatter.parseIso(wash.created_at) {
             if Calendar.current.isDate(createdDate, inSameDayAs: selectedDate) {
                 washes.insert(wash, at: 0)
@@ -299,6 +524,7 @@ final class ManagerViewModel: ObservableObject {
     }
 
     func fullPhotoUrl(_ relativePath: String) -> URL? {
-        URL(string: "\(cleanBaseUrl)\(relativePath)")
+        guard case .success(let secureBase) = validatedBaseUrl() else { return nil }
+        return URL(string: "\(secureBase)\(relativePath)")
     }
 }

@@ -6,6 +6,9 @@ pub struct ManagerRecord {
     pub username: String,
     pub password_hash: String,
     pub display_name: String,
+    pub token_version: i32,
+    pub must_change_password: bool,
+    pub failed_attempts: i32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -23,6 +26,8 @@ pub struct WashDto {
     pub truck_number: String,
     pub interior_wash: bool,
     pub status: String, // "IN_PROGRESS" | "COMPLETED"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub completed_at: Option<String>,
@@ -46,6 +51,12 @@ pub struct LoginRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ListWashesQuery {
     /// Filtro opcional en formato YYYY-MM-DD para "Fecha de consulta"
     pub date: Option<String>,
@@ -53,9 +64,49 @@ pub struct ListWashesQuery {
     pub tz: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WorkerDeviceDto {
+    pub id: String,
+    pub device_name: String,
+    pub key_prefix: String,
+    pub revoked: bool,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+    pub revoked_at: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
-pub struct WsQuery {
-    pub token: Option<String>,
+pub struct CreateDeviceRequest {
+    pub device_name: String,
+    pub server_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreateDeviceResponse {
+    pub device: WorkerDeviceDto,
+    pub api_key: String,
+    pub qr_payload: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuditLogDto {
+    pub id: i64,
+    pub actor_type: String,
+    pub actor_id: String,
+    pub action: String,
+    pub target_id: Option<String>,
+    pub client_ip: String,
+    pub details: Option<String>,
+    pub created_at: String,
+}
+
+pub struct AuditEntry<'a> {
+    pub actor_type: &'a str,
+    pub actor_id: &'a str,
+    pub action: &'a str,
+    pub target_id: Option<&'a str>,
+    pub client_ip: &'a str,
+    pub details: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]

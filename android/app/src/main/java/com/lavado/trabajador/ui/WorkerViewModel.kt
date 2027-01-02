@@ -35,6 +35,10 @@ sealed interface LavaScreen {
 
 class WorkerViewModel(application: Application) : AndroidViewModel(application) {
 
+    companion object {
+        const val MAX_PHOTOS_PER_WASH = 4
+    }
+
     private val dao = WashDatabase.get(application).washDao()
     private val todayStr: String get() = LocalDate.now().toString()
 
@@ -53,7 +57,6 @@ class WorkerViewModel(application: Application) : AndroidViewModel(application) 
     private val _currentScreen = MutableStateFlow<LavaScreen>(LavaScreen.Home)
     val currentScreen: StateFlow<LavaScreen> = _currentScreen.asStateFlow()
 
-    // 0 = Pestaña Pendientes, 1 = Pestaña Completados
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
@@ -74,7 +77,13 @@ class WorkerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startFinishTruckCamera(washId: String) {
-        _currentScreen.value = LavaScreen.Camera(targetWashId = washId)
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = dao.getWashById(washId)
+            val count = dao.countPhotosForWash(washId)
+            if (existing != null && existing.status != "COMPLETED" && count < MAX_PHOTOS_PER_WASH) {
+                _currentScreen.value = LavaScreen.Camera(targetWashId = washId)
+            }
+        }
     }
 
     fun onPhotoCaptured(photoId: String, file: File, targetWashId: String?) {
@@ -139,6 +148,14 @@ class WorkerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val existing = dao.getWashById(washId) ?: return@launch
+            if (existing.status == "COMPLETED") return@launch
+
+            val photoCount = dao.countPhotosForWash(washId)
+            if (photoCount >= MAX_PHOTOS_PER_WASH) {
+                afterPhotoFile.delete()
+                return@launch
+            }
+
             val updated = existing.copy(
                 status = "COMPLETED",
                 completedAtIso = Instant.now().toString(),
