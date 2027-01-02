@@ -1,0 +1,40 @@
+# ============================================================================
+# Caddyfile — Proxy inverso HTTPS (TLS 1.3) para Control de Lavado & LavaFlota
+# Expone HTTPS en :8443 (LAN o dominio) y reenvía exclusivamente a 127.0.0.1:3000.
+# ============================================================================
+{
+	auto_https disable_redirects
+	servers {
+		timeouts {
+			read_body   30s
+			read_header 10s
+			write       30s
+			idle        60s
+		}
+		max_header_size 16KB
+	}
+}
+
+{$LAVADO_HTTPS_HOST:https://localhost:8443, https://127.0.0.1:8443} {
+	# En red local usa la CA interna de Caddy; si configuras un dominio público en LAVADO_HTTPS_HOST,
+	# comenta `tls internal` para que Caddy obtenga Let's Encrypt automáticamente.
+	tls internal
+
+	request_body {
+		max_size 12MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		flush_interval -1
+	}
+}

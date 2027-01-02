@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Sin HTTP en claro. Solo CAs del sistema (Let's Encrypt, Cloudflare, ts.net) + la CA local de Caddy incluida en el APK. Se ignoran CAs instaladas por el usuario. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/lavado_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

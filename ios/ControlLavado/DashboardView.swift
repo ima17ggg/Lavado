@@ -3,6 +3,8 @@ import SwiftUI
 struct DashboardView: View {
     @ObservedObject var vm: ManagerViewModel
     @State private var showDatePickerSheet: Bool = false
+    @State private var showDevicesSheet: Bool = false
+    @State private var showSecuritySheet: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -36,14 +38,14 @@ struct DashboardView: View {
                         }
                         .padding(.top, 2)
 
-                        if let error = vm.errorMessage {
+                        if let error = vm.listErrorMessage {
                             HStack(spacing: 8) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                 Text(error)
                                     .font(.system(size: 13, weight: .medium))
                                 Spacer(minLength: 0)
-                                Button ("Reintentar") {
-                                    Task { await vm.fetchWashes()}
+                                Button("Reintentar") {
+                                    Task { await vm.fetchWashes() }
                                 }
                                 .font(.system(size: 13, weight: .semibold))
                             }
@@ -85,6 +87,12 @@ struct DashboardView: View {
                 }
                 .presentationDetents([.medium])
             }
+            .sheet(isPresented: $showDevicesSheet) {
+                DevicesManagementView(vm: vm)
+            }
+            .sheet(isPresented: $showSecuritySheet) {
+                ChangePasswordView(vm: vm, isMandatory: false)
+            }
         }
     }
 
@@ -117,21 +125,55 @@ struct DashboardView: View {
 
             Spacer()
 
-            Button {
-                vm.logout()
-            } label: {
-                Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .frame(width: 36, height: 36)
-                    .background(AppTheme.cardBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(AppTheme.border, lineWidth: 1)
-                    )
+            HStack(spacing: 8) {
+                Button {
+                    showDevicesSheet = true
+                } label: {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AppTheme.brandTeal)
+                        .frame(width: 36, height: 36)
+                        .background(AppTheme.cardBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(AppTheme.border, lineWidth: 1)
+                        )
+                }
+                .accessibilityLabel("Vincular celulares por QR")
+
+                Button {
+                    showSecuritySheet = true
+                } label: {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .frame(width: 36, height: 36)
+                        .background(AppTheme.cardBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(AppTheme.border, lineWidth: 1)
+                        )
+                }
+                .accessibilityLabel("Cambiar contraseña")
+
+                Button {
+                    vm.logout()
+                } label: {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .frame(width: 36, height: 36)
+                        .background(AppTheme.cardBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(AppTheme.border, lineWidth: 1)
+                        )
+                }
+                .accessibilityLabel("Cerrar sesión")
             }
-            .accessibilityLabel("Cerrar sesión")
         }
     }
 

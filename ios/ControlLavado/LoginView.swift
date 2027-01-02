@@ -444,7 +444,11 @@ private struct TruckWashHeroIllustration: View {
             }
 
             // Burbujas flotantes huecas en el aire
-            for (hx, hy, hr) in [(w * 0.04, boxTop + 50, 6.0), (w * 0.92, boxTop + 8, 9.0)] {
+            let hollowBubbles: [(CGFloat, CGFloat, CGFloat)] = [
+                (w * 0.04, boxTop + 50, 6),
+                (w * 0.92, boxTop + 8, 9),
+            ]
+            for (hx, hy, hr) in hollowBubbles {
                 let rect = CGRect(x: hx - hr, y: hy - hr, width: hr * 2, height: hr * 2)
                 ctx.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)), lineWidth: 2)
             }
@@ -457,15 +461,17 @@ private struct TruckWashHeroIllustration: View {
 private struct ServerConfigSheet: View {
     @Binding var baseUrl: String
     @Environment(\.dismiss) private var dismiss
+    @State private var draftUrl: String = ""
+    @State private var validationError: String?
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Dirección del servidor Rust")
+                Text("Dirección HTTPS del servidor (Caddy / Nginx)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(AppTheme.textSecondary)
 
-                TextField("http://192.168.1.100:3000", text: $baseUrl)
+                TextField("https://192.168.1.100:8443", text: $draftUrl)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -479,15 +485,38 @@ private struct ServerConfigSheet: View {
                             .stroke(AppTheme.border, lineWidth: 1)
                     )
 
+                if let err = validationError {
+                    Text(err)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.red)
+                }
+
                 Spacer()
             }
             .padding(20)
-            .navigationTitle("Conexión al servidor")
+            .navigationTitle("Conexión segura HTTPS")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear { draftUrl = baseUrl }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Guardar") { dismiss() }
-                        .fontWeight(.semibold)
+                    Button("Guardar") {
+                        let clean = draftUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if clean.lowercased().hasPrefix("https://") {
+                            baseUrl = clean
+                            dismiss()
+                        } else {
+                            #if DEBUG
+                            if clean.lowercased().hasPrefix("http://localhost")
+                                || clean.lowercased().hasPrefix("http://127.0.0.1") {
+                                baseUrl = clean
+                                dismiss()
+                                return
+                            }
+                            #endif
+                            validationError = "Por seguridad solo se aceptan direcciones con https://"
+                        }
+                    }
+                    .fontWeight(.semibold)
                 }
             }
         }

@@ -6,10 +6,8 @@
     <string>Control de Lavado</string>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsLocalNetworking</key>
-        <true/>
         <key>NSAllowsArbitraryLoads</key>
-        <true/>
+        <false/>
     </dict>
 </dict>
 </plist>
