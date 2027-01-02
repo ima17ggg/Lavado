@@ -170,13 +170,11 @@ struct ChangePasswordView: View {
             .navigationTitle("Seguridad de cuenta")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if isMandatory {
-                    ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: isMandatory ? .topBarLeading : .topBarTrailing) {
+                    if isMandatory {
                         Button("Salir") { vm.logout() }
                             .foregroundStyle(.red)
-                    }
-                } else {
-                    ToolbarItem(placement: .confirmationAction) {
+                    } else {
                         Button("Cerrar") { dismiss() }
                     }
                 }

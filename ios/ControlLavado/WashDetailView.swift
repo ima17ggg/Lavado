@@ -245,9 +245,9 @@ private enum AuthenticatedImageMemoryCache {
 private struct AuthenticatedRemoteImage: View {
     let url: URL
     let token: String
-    let contentMode: ContentMode
+    let contentMode: SwiftUI.ContentMode
     var tintWhiteSpinner: Bool = false
-    var onUnauthorized: (() -> Void)? = nil
+    var onUnauthorized: (@MainActor () -> Void)? = nil
 
     @State private var loadedImage: UIImage?
     @State private var didFail: Bool = false

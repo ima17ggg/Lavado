@@ -1,6 +1,11 @@
 import Foundation
 import SwiftUI
 
+enum ValidatedServerUrl {
+    case valid(String)
+    case invalid(String)
+}
+
 @MainActor
 final class ManagerViewModel: ObservableObject {
     private static let tokenKey = "jwt_token"
@@ -47,26 +52,26 @@ final class ManagerViewModel: ObservableObject {
     }
 
     /// B2: Rechaza URLs `http://` en compilaciones Release (y fuera de localhost en Debug).
-    func validatedBaseUrl() -> Result<String, String> {
+    func validatedBaseUrl() -> ValidatedServerUrl {
         let candidate = cleanBaseUrl
         guard let comps = URLComponents(string: candidate),
               let scheme = comps.scheme?.lowercased(),
               let host = comps.host?.lowercased(),
               !host.isEmpty else {
-            return .failure("La URL del servidor no tiene un formato válido")
+            return .invalid("La URL del servidor no tiene un formato válido")
         }
 
         if scheme == "https" {
-            return .success(candidate)
+            return .valid(candidate)
         }
 
         #if DEBUG
         if scheme == "http" && (host == "localhost" || host == "127.0.0.1") {
-            return .success(candidate)
+            return .valid(candidate)
         }
         #endif
 
-        return .failure("Por seguridad solo se permiten conexiones cifradas con https://")
+        return .invalid("Por seguridad solo se permiten conexiones cifradas con https://")
     }
 
     // KPIs superiores
@@ -102,9 +107,9 @@ final class ManagerViewModel: ObservableObject {
 
         let secureBase: String
         switch validatedBaseUrl() {
-        case .success(let urlStr):
+        case .valid(let urlStr):
             secureBase = urlStr
-        case .failure(let msg):
+        case .invalid(let msg):
             errorMessage = msg
             return
         }
@@ -157,7 +162,7 @@ final class ManagerViewModel: ObservableObject {
     }
 
     func refreshSessionSecurityState() async {
-        guard isLoggedIn, case .success(let secureBase) = validatedBaseUrl(),
+        guard isLoggedIn, case .valid(let secureBase) = validatedBaseUrl(),
               let url = URL(string: "\(secureBase)/api/auth/me") else { return }
 
         var req = URLRequest(url: url, timeoutInterval: 12)
@@ -189,8 +194,8 @@ final class ManagerViewModel: ObservableObject {
     func changePassword(currentPassword: String, newPassword: String) async -> String? {
         let secureBase: String
         switch validatedBaseUrl() {
-        case .success(let s): secureBase = s
-        case .failure(let msg): return msg
+        case .valid(let s): secureBase = s
+        case .invalid(let msg): return msg
         }
 
         guard let url = URL(string: "\(secureBase)/api/auth/change-password") else {
@@ -234,7 +239,7 @@ final class ManagerViewModel: ObservableObject {
 
     /// A1: Revoca todos los tokens y WebSockets activos en todos los dispositivos.
     func logoutAllSessions() async {
-        if case .success(let secureBase) = validatedBaseUrl(),
+        if case .valid(let secureBase) = validatedBaseUrl(),
            let url = URL(string: "\(secureBase)/api/auth/logout-all") {
             var req = URLRequest(url: url, timeoutInterval: 10)
             req.httpMethod = "POST"
@@ -258,7 +263,7 @@ final class ManagerViewModel: ObservableObject {
     // MARK: - Gestión de Dispositivos Android por QR (C3)
 
     func fetchDevices() async {
-        guard isLoggedIn, case .success(let secureBase) = validatedBaseUrl(),
+        guard isLoggedIn, case .valid(let secureBase) = validatedBaseUrl(),
               let url = URL(string: "\(secureBase)/api/admin/devices") else { return }
 
         var req = URLRequest(url: url, timeoutInterval: 15)
@@ -280,8 +285,8 @@ final class ManagerViewModel: ObservableObject {
     func createDevice(name: String) async -> Result<CreateDeviceResponse, Error> {
         let secureBase: String
         switch validatedBaseUrl() {
-        case .success(let s): secureBase = s
-        case .failure(let msg):
+        case .valid(let s): secureBase = s
+        case .invalid(let msg):
             return .failure(NSError(domain: "ControlLavado", code: 400, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
 
@@ -317,7 +322,7 @@ final class ManagerViewModel: ObservableObject {
     }
 
     func revokeDevice(id: String) async -> Bool {
-        guard case .success(let secureBase) = validatedBaseUrl(),
+        guard case .valid(let secureBase) = validatedBaseUrl(),
               let url = URL(string: "\(secureBase)/api/admin/devices/\(id)/revoke") else {
             return false
         }
@@ -369,9 +374,9 @@ final class ManagerViewModel: ObservableObject {
 
         let secureBase: String
         switch validatedBaseUrl() {
-        case .success(let s):
+        case .valid(let s):
             secureBase = s
-        case .failure(let msg):
+        case .invalid(let msg):
             listErrorMessage = msg
             return
         }
@@ -422,7 +427,7 @@ final class ManagerViewModel: ObservableObject {
     // MARK: - WebSocket Seguro (wss://)
 
     private func webSocketURL() -> URL? {
-        guard case .success(let secureBase) = validatedBaseUrl() else { return nil }
+        guard case .valid(let secureBase) = validatedBaseUrl() else { return nil }
         let raw = secureBase
             .replacingOccurrences(of: "https://", with: "wss://")
             .replacingOccurrences(of: "http://", with: "ws://") + "/ws"
@@ -524,7 +529,7 @@ final class ManagerViewModel: ObservableObject {
     }
 
     func fullPhotoUrl(_ relativePath: String) -> URL? {
-        guard case .success(let secureBase) = validatedBaseUrl() else { return nil }
+        guard case .valid(let secureBase) = validatedBaseUrl() else { return nil }
         return URL(string: "\(secureBase)\(relativePath)")
     }
 }
