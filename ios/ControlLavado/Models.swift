@@ -13,6 +13,7 @@ struct TruckWash: Codable, Identifiable, Equatable {
     let truck_number: String
     let interior_wash: Bool
     let status: String // "IN_PROGRESS" | "COMPLETED"
+    let device_id: String?
     let created_at: String
     let updated_at: String
     let completed_at: String?
@@ -58,11 +59,40 @@ struct ManagerProfile: Codable {
     let id: String
     let username: String
     let display_name: String
+    let must_change_password: Bool?
 }
 
 struct LoginResponse: Codable {
     let token: String
     let manager: ManagerProfile
+}
+
+struct ChangePasswordResponse: Codable {
+    let status: String
+    let token: String
+    let must_change_password: Bool
+}
+
+struct WorkerDevice: Codable, Identifiable, Equatable {
+    let id: String
+    let device_name: String
+    let key_prefix: String
+    let revoked: Bool
+    let created_at: String
+    let last_seen_at: String?
+    let revoked_at: String?
+}
+
+struct CreateDeviceResponse: Codable, Identifiable {
+    let device: WorkerDevice
+    let api_key: String
+    let qr_payload: String
+
+    var id: String { device.id }
+}
+
+struct ServerErrorResponse: Codable {
+    let error: String
 }
 
 struct WsEnvelope: Codable {

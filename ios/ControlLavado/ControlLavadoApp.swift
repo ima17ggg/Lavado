@@ -9,8 +9,12 @@ struct ControlLavadoApp: App {
         WindowGroup {
             Group {
                 if vm.isLoggedIn {
-                    DashboardView(vm: vm)
-                        .task { await vm.start() }
+                    if vm.mustChangePassword {
+                        ChangePasswordView(vm: vm, isMandatory: true)
+                    } else {
+                        DashboardView(vm: vm)
+                            .task { await vm.start() }
+                    }
                 } else {
                     LoginView(vm: vm)
                 }

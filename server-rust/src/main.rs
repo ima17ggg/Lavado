@@ -41,7 +41,12 @@ async fn main() {
 
     let app = routes::create_router(state);
 
-    tracing::info!("Servidor escuchando en http://{addr}");
+    tracing::info!("Servidor seguro escuchando en http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }
