@@ -84,7 +84,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     // WorkManager: Sincronización automática en segundo plano al detectar red
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     // C3: Android Keystore + EncryptedSharedPreferences (AES-256-GCM) y decodificación QR offline (ZXing)
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
