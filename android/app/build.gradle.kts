@@ -88,7 +88,7 @@ dependencies {
 
     // C3: Android Keystore + EncryptedSharedPreferences (AES-256-GCM) y decodificación QR offline (ZXing)
     implementation("androidx.security:security-crypto:1.1.0")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.6.0")
 
     // Corrección de rotación de fotos de cámara (EXIF), HTTPS y carga de imágenes
     implementation("androidx.exifinterface:exifinterface:1.3.7")
